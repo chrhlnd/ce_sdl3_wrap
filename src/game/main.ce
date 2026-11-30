@@ -15,6 +15,7 @@ import "meshes.ce";
 import "camera.ce";
 import "world.ce";
 import "scores.ce";
+import "settings.ce";
 import "minimap.ce";
 
 extern int printf(const char *fmt, ...);
@@ -308,8 +309,11 @@ run_app_loop(
 
     HighScoreBoard board;
     scores_load(&board);
+    GameSettings settings;
+    settings_load(&settings);
 
     int app_mode = APP_ATTRACT;
+    int use_mouse_aim = 1;
     char entry_name[4];
     entry_name[0] = 'A'; entry_name[1] = 'A'; entry_name[2] = 'A'; entry_name[3] = '\0';
     int entry_len = 0;
@@ -339,7 +343,8 @@ run_app_loop(
             if (input.key_space || input.key_enter || input.mouse_clicked) {
                 world_init(&world, (uint32_t)(now_ns & 0xFFFFFFFFu));
                 cam = camera_init(world.player_pos);
-                fs.win = sdl_set_relative_mouse(fs.win, false);
+                cam.mode = settings.view_mode;
+                fs.win = sdl_set_relative_mouse(fs.win, cam.mode == 1);
                 board.last_inserted_rank = -1;
                 app_mode = APP_PLAYING;
             } else {
@@ -425,16 +430,19 @@ run_app_loop(
             if (input.restart) {
                 world_init(&world, (uint32_t)(now_ns & 0xFFFFFFFFu));
                 cam = camera_init(world.player_pos);
-                fs.win = sdl_set_relative_mouse(fs.win, false);
+                cam.mode = settings.view_mode;
+                fs.win = sdl_set_relative_mouse(fs.win, cam.mode == 1);
             }
 
             if (input.toggle_camera) {
                 cam.mode = (cam.mode == 0) ? 1 : 0;
+                settings.view_mode = cam.mode;
+                settings_save(&settings);
                 fs.win = sdl_set_relative_mouse(fs.win, cam.mode == 1);
                 if (cam.mode == 1) {
                     cam.yaw = world.player_yaw;
                 }
-                printf("[Camera] mode -> %s\n", (cam.mode == 0) ? "3/4 Oblique" : "Follow (Mouse Look)");
+                printf("[Camera] mode -> %s (saved to settings.ini)\n", (cam.mode == 0) ? "3/4 Oblique" : "Follow (Mouse Look)");
             }
 
             if (cam.mode == 1 && world.player_state == PLAYER_ALIVE) {
@@ -444,7 +452,7 @@ run_app_loop(
                 cam.yaw = 0.0f;
             }
 
-            /* Compute XZ movement vector */
+            /* Compute XZ movement vector (Left Shift halves walk speed) */
             float move_f = (float)(input.key_w - input.key_s);
             float move_r = (float)(input.key_d - input.key_a);
             Vec3 move_dir = vec3_make(0.0f, 0.0f, 0.0f);
@@ -455,7 +463,12 @@ run_app_loop(
                     move_dir = vec3_norm(vec3_add(vec3_scale(fwd, move_f), vec3_scale(rgt, move_r)));
                 } else {
                     move_dir = vec3_norm(vec3_make(move_r, 0.0f, -move_f));
-                    world.player_yaw = atan2f(-move_dir.x, -move_dir.z);
+                    if (!use_mouse_aim) {
+                        world.player_yaw = atan2f(-move_dir.x, -move_dir.z);
+                    }
+                }
+                if (input.key_lshift) {
+                    move_dir = vec3_scale(move_dir, 0.5f);
                 }
             }
 
@@ -469,14 +482,23 @@ run_app_loop(
                     float ax = (float)(input.key_right - input.key_left);
                     float az = (float)(input.key_down - input.key_up);
                     if (ax != 0.0f || az != 0.0f) {
+                        use_mouse_aim = 0;
                         world_fire_player(&world, vec3_make(ax, 0.0f, az));
-                    } else if (input.mouse_down) {
-                        Vec3 hit;
-                        if (world_ray_pick_xz(cur_vp, input.mouse_x, input.mouse_y, (float)input.win_w, (float)input.win_h, &hit)) {
-                            Vec3 aim = vec3_sub(hit, world.player_pos);
-                            aim.y = 0.0f;
-                            if (vec3_len(aim) > 0.1f) {
-                                world_fire_player(&world, aim);
+                    } else {
+                        if (input.mouse_moved || input.mouse_down) {
+                            use_mouse_aim = 1;
+                        }
+                        if (use_mouse_aim) {
+                            Vec3 hit;
+                            if (world_ray_pick_xz(cur_vp, input.mouse_x, input.mouse_y, (float)input.win_w, (float)input.win_h, &hit)) {
+                                Vec3 aim = vec3_sub(hit, world.player_pos);
+                                aim.y = 0.0f;
+                                if (vec3_len(aim) > 0.1f) {
+                                    world.player_yaw = atan2f(-aim.x, -aim.z);
+                                    if (input.mouse_down) {
+                                        world_fire_player(&world, aim);
+                                    }
+                                }
                             }
                         }
                     }
