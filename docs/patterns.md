@@ -149,6 +149,21 @@ CE tracks each linear field independently via per-field move-out and put-back (`
 
 ---
 
+## 14. Wrap Every External Handle, Resource, or Allocation in a Linear Type
+**Context:** Application code often reaches for raw C APIs (`FILE *`, `malloc`/`free`, OS handles, audio/GPU pointers) for "small" tasks like reading a config file, bypassing `ce`'s safety guarantees.
+
+**Guideline:** **Any external handle, OS/library resource, or owned memory allocation should be wrapped in an encapsulated `linear` type** at a thin boundary module so application code never holds raw resource pointers or relies on remembering manual cleanup.
+
+**Example (`File<Read, Write>` in `src/io/file.ce`):**
+- `file_open_read(path)` -> `Ok { File<Read> file; } | Error {}`
+- `file_open_write(path)` -> `Ok { File<Write> file; } | Error {}`
+- `file_read_line(File<Read> f, []char buf)` / `file_write_span(File<Write> f, const []char data)` (mode typestate + bounds-checked spans)
+- `file_close(File<_> f)` (wildcard destructor closing any mode)
+
+**Payoff:** Prevents descriptor/memory leaks across early returns and loops, prevents invalid mode operations (e.g., reading a write-only handle), and keeps all `unsafe`/raw C pointer handling isolated in tiny reusable modules.
+
+---
+
 ## Ergonomics Note for Future CE Review: Initialization `switch` Nesting
 When initializing 8–10 sequential fallible resources in `main()` (or `build_all_game_meshes()`), `defer(dN)` + `cancel(dN)` cleanly eliminates duplicated cleanup code, **but** each fallible `choice` `switch` still adds indentation depth. Factoring sub-groups into `create_renderer_resources(...)` helpers mitigates this today; a future CE language feature (e.g., flat `Ok` destructuring / `else` early-return syntax) would make sequential linear initialization dramatically flatter.
 
