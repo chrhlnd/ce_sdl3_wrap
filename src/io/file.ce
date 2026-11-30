@@ -1,0 +1,88 @@
+#include <stdio.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <string.h>
+
+extern type FILE;
+extern FILE *fopen(const char *filename, const char *mode);
+extern int fclose(FILE *stream);
+extern char *fgets(char *buf, int n, FILE *stream);
+extern size_t fwrite(const void *ptr, size_t size, size_t nmemb, FILE *stream);
+extern size_t strlen(const char *s);
+
+/* =========================================================================
+ * Linear File<Read, Write> with Compile-Time Mode Typestate & Wildcard Close
+ *   - Cannot leak an open FILE* on any path (enforced statically by CE).
+ *   - Cannot read from File<Write> or write to File<Read>.
+ *   - Single wildcard destructor file_close(File<_>) handles both modes.
+ *   - All I/O uses bounds-checked []char / const []char spans.
+ * ========================================================================= */
+linear struct File<Read, Write> {
+    FILE *fp;
+};
+
+linear choice {
+    Ok    { File<Read> file; };
+    Error {};
+}
+file_open_read(const char *path) {
+    FILE *fp = fopen(path, "r");
+    if (fp == NULL) {
+        return Error {};
+    }
+    return Ok { .file = File<Read>{ .fp = fp } };
+}
+
+linear choice {
+    Ok    { File<Write> file; };
+    Error {};
+}
+file_open_write(const char *path) {
+    FILE *fp = fopen(path, "w");
+    if (fp == NULL) {
+        return Error {};
+    }
+    return Ok { .file = File<Write>{ .fp = fp } };
+}
+
+/* Read one line into a bounds-checked []char buffer (strips trailing \r/\n) */
+linear choice {
+    Line { File<Read> file; []char text; };
+    Eof  { File<Read> file; };
+}
+file_read_line(File<Read> f, []char buf) {
+    if (buf.len < 2) {
+        return Eof { .file = f };
+    }
+    if (fgets(buf.ptr, (int)buf.len, f.fp) == NULL) {
+        return Eof { .file = f };
+    }
+    size_t n = strlen(buf.ptr);
+    while (n > 0 && (buf.ptr[n - 1] == '\n' || buf.ptr[n - 1] == '\r')) {
+        n = n - 1;
+        buf.ptr[n] = '\0';
+    }
+    return Line { .file = f, .text = buf[0..n] };
+}
+
+/* Write a bounds-checked const []char span */
+linear choice {
+    Ok    { File<Write> file; };
+    Error { File<Write> file; };
+}
+file_write_span(File<Write> f, const []char data) {
+    if (data.len == 0) {
+        return Ok { .file = f };
+    }
+    size_t written = fwrite(data.ptr, 1, data.len, f.fp);
+    if (written != data.len) {
+        return Error { .file = f };
+    }
+    return Ok { .file = f };
+}
+
+/* Wildcard typestate destructor: closes File<Read> or File<Write> */
+void file_close(File<_> f) {
+    fclose(f.fp);
+    forget(f);
+}
