@@ -4,10 +4,9 @@ A reusable, zero-cost **SDL3 + SDL3 GPU API** linear-type wrapper written in **[
 
 ## Highlights
 - **Linear SDL3 Wrapper (`src/sdl3/`)**:
-  - `SdlCtx`, `SdlWindow<Unclaimed, Claimed>`, `GpuDeviceOwner` + `GpuDevice`
+  - Pure linear `SdlCtx`, `SdlWindow<Unclaimed, Claimed>`, `GpuDevice`, and `SdlAudio` (zero `*Owner`/`*Ref` aliasing on parent handles, statically enforced LIFO parent-child teardown order)
   - Pure consume-and-return `GpuCmdBuf` -> `GpuRenderPass` / `GpuCopyPass` -> `GpuCmdBuf`
   - `GpuTransferBuf<Unmapped, Mapped>` returning bounds-checked `[]uint8_t` spans
-  - `SdlAudioOwner` + `SdlAudio` (`src/sdl3/sdl_audio.ce`) polyphonic retro arcade synth over `SDL_AudioStream`
   - Encapsulated `linear struct File<Read, Write>` with wildcard `file_close(File<_>)` in `src/io/file.ce`
 - **3D Robotron (`src/game/`)**:
   - 96×54 (3×3 sector) 3D arena with procedural flat-shaded 3D meshes (Player, Grunts, indestructible knockback Hulks, Electrodes, Spheroids, Enforcers, Humans, 3D burst particles)

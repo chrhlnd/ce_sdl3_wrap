@@ -45,17 +45,12 @@ typedef struct SynthVoice {
 } SynthVoice;
 
 /* =========================================================================
- * Linear SDL3 AudioStream Owner + Non-Linear Handle (Owner/View Split)
- *   - SdlAudioOwner guarantees SDL_DestroyAudioStream on every exit path.
- *   - SdlAudio is a lightweight non-linear handle for triggering SFX & pumping.
+ * Pure Linear SDL3 AudioStream (Zero Aliasing!)
+ *   - Guarantees SDL_DestroyAudioStream on every exit path via defer.
  * ========================================================================= */
-linear struct SdlAudioOwner {
+linear struct SdlAudio {
     SDL_AudioStream *stream;
 };
-
-typedef struct SdlAudio {
-    SDL_AudioStream *stream;
-} SdlAudio;
 
 static SynthVoice g_voices[AUDIO_MAX_VOICES];
 static uint32_t   g_noise_rng = 0x9E3779B9u;
@@ -71,7 +66,7 @@ static float audio_noise(void) {
 }
 
 linear choice {
-    Ok    { SdlAudioOwner owner; SdlAudio audio; };
+    Ok    { SdlAudio audio; };
     Error { const char *msg; };
 }
 sdl_audio_create(void) {
@@ -88,29 +83,25 @@ sdl_audio_create(void) {
         return Error { .msg = SDL_GetError() };
     }
     SDL_ResumeAudioStreamDevice(st);
-    return Ok {
-        .owner = SdlAudioOwner { .stream = st },
-        .audio = SdlAudio      { .stream = st }
-    };
+    return Ok { .audio = SdlAudio { .stream = st } };
 }
 
-/* Silent fallback owner when no audio playback device is available */
-SdlAudioOwner sdl_audio_create_silent(SdlAudio *out_ref) {
+/* Silent fallback when no audio playback device is available */
+SdlAudio sdl_audio_create_silent(void) {
     memset(g_voices, 0, sizeof(g_voices));
-    out_ref->stream = NULL;
-    return SdlAudioOwner { .stream = NULL };
+    return SdlAudio { .stream = NULL };
 }
 
-void sdl_audio_destroy(SdlAudioOwner owner) {
-    if (owner.stream != NULL) {
-        SDL_DestroyAudioStream(owner.stream);
+void sdl_audio_destroy(SdlAudio audio) {
+    if (audio.stream != NULL) {
+        SDL_DestroyAudioStream(audio.stream);
     }
-    forget(owner);
+    forget(audio);
 }
 
-void sdl_audio_play(SdlAudio audio, int kind) {
+SdlAudio sdl_audio_play(SdlAudio audio, int kind) {
     if (audio.stream == NULL) {
-        return;
+        return audio;
     }
     /* Find free slot, or overwrite the oldest active voice */
     int slot = -1;
@@ -125,7 +116,7 @@ void sdl_audio_play(SdlAudio audio, int kind) {
             slot = i;
         }
     }
-    if (slot < 0) return;
+    if (slot < 0) return audio;
 
     SynthVoice *v = &g_voices[slot];
     v->active = 1;
@@ -153,13 +144,14 @@ void sdl_audio_play(SdlAudio audio, int kind) {
         /* SFX_UI_TICK */
         v->duration = 0.045f; v->freq_start = 880.0f; v->freq_end = 660.0f; v->amp = 0.18f;
     }
+    return audio;
 }
 
 /* Mix and push small audio chunks to keep SDL3 AudioStream smoothly fed (~45ms buffer).
  * Uses perceptual quadratic gain curve; pass scale=0.12f (~-18.4 dB) for ~1/4 perceived loudness in attract mode. */
-void sdl_audio_pump(SdlAudio audio, int volume_pct, float scale) {
+SdlAudio sdl_audio_pump(SdlAudio audio, int volume_pct, float scale) {
     if (audio.stream == NULL) {
-        return;
+        return audio;
     }
     if (volume_pct < 0) volume_pct = 0;
     if (volume_pct > 100) volume_pct = 100;
@@ -240,4 +232,5 @@ void sdl_audio_pump(SdlAudio audio, int volume_pct, float scale) {
         }
         SDL_PutAudioStreamData(audio.stream, g_mix_buf, chunk_bytes);
     }
+    return audio;
 }

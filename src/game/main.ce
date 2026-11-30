@@ -43,35 +43,29 @@ typedef struct OverlayUBO {
     float pad1;
 } OverlayUBO;
 
-/* Contagiously linear per-frame GPU state bundle:
- * Keeps render_frame / run_app_loop signatures compact while CE statically
- * tracks every individual linear handle via per-field move-out & put-back! */
+/* Contagiously linear per-frame GPU + Audio state bundle */
 struct FrameState {
+    GpuDevice                dev;
+    SdlAudio                 audio;
     SdlWindow<Claimed>       win;
     GpuTexture               depth_owner;
     GpuTextureRef            depth_ref;
     GpuTransferBuf<Unmapped> overlay_tb;
 };
 
-static void destroy_frame_state(GpuDevice dev, FrameState fs) {
-    gpu_release_transfer_buf(dev, fs.overlay_tb);
-    gpu_release_texture(dev, fs.depth_owner);
-    SdlWindow<Unclaimed> wu = gpu_release_window(dev, fs.win);
-    sdl_destroy_window(wu);
-}
-
-static void dispatch_world_sfx(SdlAudio audio, WorldState *w) {
+static SdlAudio dispatch_world_sfx(SdlAudio audio, WorldState *w) {
     uint32_t m = w->sfx_mask;
     w->sfx_mask = 0;
-    if (m == 0) return;
-    if (m & SFX_BIT_LASER)          sdl_audio_play(audio, SFX_LASER);
-    if (m & SFX_BIT_ENEMY_POP)      sdl_audio_play(audio, SFX_ENEMY_POP);
-    if (m & SFX_BIT_HULK_THUD)      sdl_audio_play(audio, SFX_HULK_THUD);
-    if (m & SFX_BIT_HUMAN_RESCUE)   sdl_audio_play(audio, SFX_HUMAN_RESCUE);
-    if (m & SFX_BIT_PLAYER_HIT)     sdl_audio_play(audio, SFX_PLAYER_HIT);
-    if (m & SFX_BIT_PLAYER_EXPLODE) sdl_audio_play(audio, SFX_PLAYER_EXPLODE);
-    if (m & SFX_BIT_PLAYER_REFORM)  sdl_audio_play(audio, SFX_PLAYER_REFORM);
-    if (m & SFX_BIT_WAVE_CLEAR)     sdl_audio_play(audio, SFX_WAVE_CLEAR);
+    if (m == 0) return audio;
+    if (m & SFX_BIT_LASER)          audio = sdl_audio_play(audio, SFX_LASER);
+    if (m & SFX_BIT_ENEMY_POP)      audio = sdl_audio_play(audio, SFX_ENEMY_POP);
+    if (m & SFX_BIT_HULK_THUD)      audio = sdl_audio_play(audio, SFX_HULK_THUD);
+    if (m & SFX_BIT_HUMAN_RESCUE)   audio = sdl_audio_play(audio, SFX_HUMAN_RESCUE);
+    if (m & SFX_BIT_PLAYER_HIT)     audio = sdl_audio_play(audio, SFX_PLAYER_HIT);
+    if (m & SFX_BIT_PLAYER_EXPLODE) audio = sdl_audio_play(audio, SFX_PLAYER_EXPLODE);
+    if (m & SFX_BIT_PLAYER_REFORM)  audio = sdl_audio_play(audio, SFX_PLAYER_REFORM);
+    if (m & SFX_BIT_WAVE_CLEAR)     audio = sdl_audio_play(audio, SFX_WAVE_CLEAR);
+    return audio;
 }
 
 static GpuRenderPass draw_mesh_3d(
@@ -103,7 +97,6 @@ linear choice {
     Error { FrameState fs; const char *msg; };
 }
 render_frame(
-    GpuDevice dev,
     FrameState fs,
     GpuPipelineRef pipe3d,
     GpuPipelineRef pipe2d,
@@ -123,30 +116,35 @@ render_frame(
     int pending_score,
     float elapsed_s
 ) {
-    Ok(cb) = gpu_acquire_cmd_buf(dev) else {
-        case Error(msg): return Error { .fs = fs, .msg = msg };
-    };
-
-    Acquired(cb2, win2, tex) = gpu_acquire_swapchain(cb, fs.win) else {
-        case Error(cb_e, win_e, msg):
-            fs.win = win_e;
-            gpu_cancel_cmd_buf(cb_e);
+    Ok(dev, cb) = gpu_acquire_cmd_buf(fs.dev) else {
+        case Error(dev, msg):
+            fs.dev = dev;
             return Error { .fs = fs, .msg = msg };
-        case Minimized(cb_m, win_m):
-            fs.win = win_m;
-            gpu_cancel_cmd_buf(cb_m);
+    };
+    fs.dev = dev;
+
+    Acquired(cb, win, tex) = gpu_acquire_swapchain(cb, fs.win) else {
+        case Error(cb, win, msg):
+            fs.win = win;
+            gpu_cancel_cmd_buf(cb);
+            return Error { .fs = fs, .msg = msg };
+        case Minimized(cb, win):
+            fs.win = win;
+            gpu_cancel_cmd_buf(cb);
             return Ok { .fs = fs };
     };
-    fs.win = win2;
+    fs.win = win;
 
     /* Recreate depth buffer cleanly if window resized */
     if (tex.w != fs.depth_ref.w || tex.h != fs.depth_ref.h) {
-        Ok(new_depth_o, new_depth_r) = gpu_create_depth_texture(dev, tex.w, tex.h) else {
-            case Error(msg):
-                gpu_cancel_cmd_buf(cb2);
+        Ok(dev2, new_depth_o, new_depth_r) = gpu_create_depth_texture(fs.dev, tex.w, tex.h) else {
+            case Error(dev2, msg):
+                fs.dev = dev2;
+                gpu_cancel_cmd_buf(cb);
                 return Error { .fs = fs, .msg = msg };
         };
-        gpu_release_texture(dev, fs.depth_owner);
+        dev2 = gpu_release_texture(dev2, fs.depth_owner);
+        fs.dev = dev2;
         fs.depth_owner = new_depth_o;
         fs.depth_ref = new_depth_r;
     }
@@ -158,18 +156,20 @@ render_frame(
         (float)tex.w, (float)tex.h, elapsed_s
     );
     const []uint8_t overlay_bytes = minimap_vertex_bytes(overlay_verts);
-    Ok(cb3, tb_back) = gpu_cmd_upload_dynamic(dev, cb2, fs.overlay_tb, overlay_vb, overlay_bytes) else {
-        case Error(cb_e, tb_e, msg):
+    Ok(dev3, cb, tb_back) = gpu_cmd_upload_dynamic(fs.dev, cb, fs.overlay_tb, overlay_vb, overlay_bytes) else {
+        case Error(dev3, cb, tb_e, msg):
+            fs.dev = dev3;
             fs.overlay_tb = tb_e;
-            gpu_cancel_cmd_buf(cb_e);
+            gpu_cancel_cmd_buf(cb);
             return Error { .fs = fs, .msg = msg };
     };
+    fs.dev = dev3;
     fs.overlay_tb = tb_back;
 
     float wf = world->world_fade;
-    Ok(rp) = gpu_begin_render_pass_3d(cb3, tex, fs.depth_ref, 0.03f * wf, 0.04f * wf, 0.07f * wf, 1.0f) else {
-        case Error(cb_e, msg):
-            gpu_cancel_cmd_buf(cb_e);
+    Ok(rp) = gpu_begin_render_pass_3d(cb, tex, fs.depth_ref, 0.03f * wf, 0.04f * wf, 0.07f * wf, 1.0f) else {
+        case Error(cb, msg):
+            gpu_cancel_cmd_buf(cb);
             return Error { .fs = fs, .msg = msg };
     };
 
@@ -296,8 +296,6 @@ linear choice {
     Error { FrameState fs; const char *msg; };
 }
 run_app_loop(
-    GpuDevice dev,
-    SdlAudio audio,
     FrameState fs,
     GpuPipelineRef pipe3d,
     GpuPipelineRef pipe2d,
@@ -357,7 +355,7 @@ run_app_loop(
             if (settings.volume > 100) settings.volume = 100;
             settings_save(&settings);
             vol_toast_timer = 1.6f;
-            sdl_audio_play(audio, SFX_UI_TICK);
+            fs.audio = sdl_audio_play(fs.audio, SFX_UI_TICK);
         }
 
         /* Global F1 Help toggle */
@@ -366,7 +364,7 @@ run_app_loop(
             if (app_mode == APP_PLAYING && cam.mode == 1) {
                 fs.win = sdl_set_relative_mouse(fs.win, (!show_help && !paused));
             }
-            sdl_audio_play(audio, SFX_UI_TICK);
+            fs.audio = sdl_audio_play(fs.audio, SFX_UI_TICK);
         }
 
         float aspect = (input.win_h > 0) ? ((float)input.win_w / (float)input.win_h) : (16.0f / 9.0f);
@@ -382,7 +380,7 @@ run_app_loop(
                 board.last_inserted_rank = -1;
                 paused = 0;
                 app_mode = APP_PLAYING;
-                sdl_audio_play(audio, SFX_UI_TICK);
+                fs.audio = sdl_audio_play(fs.audio, SFX_UI_TICK);
             } else if (!show_help) {
                 /* Auto-play demo underneath at 1/4 speed */
                 if (world.game_over) {
@@ -398,7 +396,7 @@ run_app_loop(
                     world.player_yaw = atan2f(-ai_move.x, -ai_move.z);
                 }
                 world_update(&world, ai_move, cur_vp, dt * 0.25f);
-                dispatch_world_sfx(audio, &world);
+                fs.audio = dispatch_world_sfx(fs.audio, &world);
                 camera_update(&cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
             }
         } else if (app_mode == APP_ENTER_INITIALS) {
@@ -415,7 +413,7 @@ run_app_loop(
                     world_fire_player(&world, ai_aim);
                 }
                 world_update(&world, ai_move, cur_vp, dt * 0.25f);
-                dispatch_world_sfx(audio, &world);
+                fs.audio = dispatch_world_sfx(fs.audio, &world);
                 camera_update(&cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
 
                 /* Onscreen 7x4 Latin letter grid navigation: WASD/Arrows or Mouse */
@@ -428,7 +426,7 @@ run_app_loop(
                 int next_idx = row * PICKER_COLS + col;
                 if (next_idx != picker_idx) {
                     picker_idx = next_idx;
-                    sdl_audio_play(audio, SFX_UI_TICK);
+                    fs.audio = sdl_audio_play(fs.audio, SFX_UI_TICK);
                 }
 
                 int mouse_hit = minimap_picker_hit_test((float)input.win_w, (float)input.win_h, input.mouse_x, input.mouse_y);
@@ -438,12 +436,12 @@ run_app_loop(
 
                 if (input.key_backspace && entry_len > 0) {
                     entry_len = entry_len - 1;
-                    sdl_audio_play(audio, SFX_UI_TICK);
+                    fs.audio = sdl_audio_play(fs.audio, SFX_UI_TICK);
                 }
 
                 int activate = input.key_enter || (input.mouse_clicked && mouse_hit >= 0);
                 if (activate) {
-                    sdl_audio_play(audio, SFX_UI_TICK);
+                    fs.audio = sdl_audio_play(fs.audio, SFX_UI_TICK);
                     if (picker_idx == PICKER_CELL_DEL) {
                         if (entry_len > 0) {
                             entry_len = entry_len - 1;
@@ -477,7 +475,7 @@ run_app_loop(
                 if (cam.mode == 1) {
                     fs.win = sdl_set_relative_mouse(fs.win, !paused);
                 }
-                sdl_audio_play(audio, SFX_UI_TICK);
+                fs.audio = sdl_audio_play(fs.audio, SFX_UI_TICK);
             }
 
             if (!paused && !show_help) {
@@ -560,7 +558,7 @@ run_app_loop(
                 }
 
                 world_update(&world, move_dir, cur_vp, dt);
-                dispatch_world_sfx(audio, &world);
+                fs.audio = dispatch_world_sfx(fs.audio, &world);
                 camera_update(&cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
 
                 /* Transition out of play when all lives are exhausted */
@@ -585,7 +583,7 @@ run_app_loop(
 
         /* Pump polyphonic retro synth (perceptual ~1/4 loudness = 0.12f in attract/menu modes) */
         float audio_scale = (app_mode == APP_PLAYING) ? 1.0f : 0.12f;
-        sdl_audio_pump(audio, settings.volume, audio_scale);
+        fs.audio = sdl_audio_pump(fs.audio, settings.volume, audio_scale);
 
         /* Periodic window title HUD update */
         title_timer = title_timer - dt;
@@ -611,7 +609,7 @@ run_app_loop(
         }
 
         render_frame.Result fr = render_frame(
-            dev, fs, pipe3d, pipe2d, overlay_vb, meshes, &cam, &world,
+            fs, pipe3d, pipe2d, overlay_vb, meshes, &cam, &world,
             &board, app_mode, paused, show_help, settings.volume, vol_toast_timer,
             entry_name, entry_len, picker_idx, pending_score, elapsed_s
         );
@@ -645,102 +643,105 @@ boundary int main(int argc, char **argv) {
     };
     defer sdl_quit(ctx);
 
-    Ok(win_unclaimed) = sdl_create_window("CE + SDL3 Robotron 3D", 1280, 720) else {
+    Ok(win) = sdl_create_window("CE + SDL3 Robotron 3D", 1280, 720) else {
         case Error(msg): printf("SDL_CreateWindow failed: %s\n", msg); return 1;
     };
-    defer(d_win) sdl_destroy_window(win_unclaimed);
+    defer sdl_destroy_window(win);
 
-    Ok(dev_owner, dev) = gpu_create_device(true) else {
+    Ok(dev) = gpu_create_device(true) else {
         case Error(msg): printf("SDL_CreateGPUDevice failed: %s\n", msg); return 1;
     };
-    defer gpu_destroy_device(dev_owner);
-    printf("[Phase 4] SDL3 GPU driver: %s\n", gpu_device_driver(dev));
+    defer gpu_destroy_device(dev);
 
-    cancel(d_win);
-    Ok(win_claimed) = gpu_claim_window(dev, win_unclaimed) else {
-        case Error(win_back, msg):
-            printf("gpu_claim_window failed: %s\n", msg);
-            sdl_destroy_window(win_back);
-            return 1;
-    };
+    Ok(dev, driver_name) = gpu_device_driver(dev);
+    printf("[Phase 4] SDL3 GPU driver: %s\n", driver_name);
 
-    Ok(win_c2, swap_fmt) = gpu_swapchain_format(dev, win_claimed) else {};
-    defer(d_winc) {
-        SdlWindow<Unclaimed> wu = gpu_release_window(dev, win_c2);
-        sdl_destroy_window(wu);
+    Ok(dev, win) = gpu_claim_window(dev, win) else {
+        case Error(dev, win, msg): printf("gpu_claim_window failed: %s\n", msg); return 1;
     };
+    defer Ok(dev, win) = gpu_release_window(dev, win);
+
+    Ok(dev, win, swap_fmt) = gpu_swapchain_format(dev, win);
 
     const []uint8_t vs3 = span_from(g_mesh3d_vs_dxil, (size_t)g_mesh3d_vs_dxil_len);
     const []uint8_t fs3 = span_from(g_mesh3d_fs_dxil, (size_t)g_mesh3d_fs_dxil_len);
-    Ok(p3_owner, p3_ref) = gpu_create_pipeline_3d(dev, swap_fmt, vs3, fs3) else {
-        case Error(msg): printf("gpu_create_pipeline_3d failed: %s\n", msg); return 1;
+    Ok(dev, p3_owner, p3_ref) = gpu_create_pipeline_3d(dev, swap_fmt, vs3, fs3) else {
+        case Error(dev, msg): printf("gpu_create_pipeline_3d failed: %s\n", msg); return 1;
     };
-    defer gpu_release_pipeline(dev, p3_owner);
+    defer dev = gpu_release_pipeline(dev, p3_owner);
 
     const []uint8_t vs2 = span_from(g_overlay2d_vs_dxil, (size_t)g_overlay2d_vs_dxil_len);
     const []uint8_t fs2 = span_from(g_overlay2d_fs_dxil, (size_t)g_overlay2d_fs_dxil_len);
-    Ok(p2_owner, p2_ref) = gpu_create_pipeline_2d(dev, swap_fmt, vs2, fs2) else {
-        case Error(msg): printf("gpu_create_pipeline_2d failed: %s\n", msg); return 1;
+    Ok(dev, p2_owner, p2_ref) = gpu_create_pipeline_2d(dev, swap_fmt, vs2, fs2) else {
+        case Error(dev, msg): printf("gpu_create_pipeline_2d failed: %s\n", msg); return 1;
     };
-    defer gpu_release_pipeline(dev, p2_owner);
+    defer dev = gpu_release_pipeline(dev, p2_owner);
 
     uint32_t ov_bytes = minimap_max_vertex_bytes();
-    Ok(ov_vb_owner, ov_vb_ref) = gpu_create_vertex_buffer(dev, ov_bytes) else {
-        case Error(msg): printf("overlay VB failed: %s\n", msg); return 1;
+    Ok(dev, ov_vb_owner, ov_vb_ref) = gpu_create_vertex_buffer(dev, ov_bytes) else {
+        case Error(dev, msg): printf("overlay VB failed: %s\n", msg); return 1;
     };
-    defer gpu_release_buffer(dev, ov_vb_owner);
+    defer dev = gpu_release_buffer(dev, ov_vb_owner);
 
-    Ok(ov_tb) = gpu_create_upload_transfer_buf(dev, ov_bytes) else {
-        case Error(msg): printf("overlay TB failed: %s\n", msg); return 1;
+    Ok(dev, ov_tb) = gpu_create_upload_transfer_buf(dev, ov_bytes) else {
+        case Error(dev, msg): printf("overlay TB failed: %s\n", msg); return 1;
     };
-    defer(d_ovtb) gpu_release_transfer_buf(dev, ov_tb);
+    defer dev = gpu_release_transfer_buf(dev, ov_tb);
 
-    Ok(meshes_owner, meshes_view) = build_all_game_meshes(dev, world_arena_half_w(), world_arena_half_h()) else {
-        case Error(msg): printf("build_all_game_meshes failed: %s\n", msg); return 1;
+    Ok(dev, meshes_owner, meshes_view) = build_all_game_meshes(dev, world_arena_half_w(), world_arena_half_h()) else {
+        case Error(dev, msg): printf("build_all_game_meshes failed: %s\n", msg); return 1;
     };
-    defer destroy_game_meshes(dev, meshes_owner);
+    defer dev = destroy_game_meshes(dev, meshes_owner);
 
-    Ok(depth_owner, depth_ref) = gpu_create_depth_texture(dev, 1280, 720) else {
-        case Error(msg): printf("gpu_create_depth_texture failed: %s\n", msg); return 1;
+    Ok(dev, depth_owner, depth_ref) = gpu_create_depth_texture(dev, 1280, 720) else {
+        case Error(dev, msg): printf("gpu_create_depth_texture failed: %s\n", msg); return 1;
     };
+    defer dev = gpu_release_texture(dev, depth_owner);
 
-    /* Audio (optional — falls back to silent owner if no playback device) */
-    SdlAudio audio_ref;
-    SdlAudioOwner audio_owner = sdl_audio_create_silent(&audio_ref);
+    /* Audio (optional — falls back to silent linear SdlAudio if no playback device) */
+    SdlAudio audio = sdl_audio_create_silent();
     sdl_audio_create.Result ar = sdl_audio_create();
     switch (ar) {
         case Error(msg):
             printf("[Audio] Silent fallback: %s\n", msg);
             break;
-        case Ok(ao, a_ref):
-            sdl_audio_destroy(audio_owner);
-            audio_owner = ao;
-            audio_ref = a_ref;
+        case Ok(a):
+            sdl_audio_destroy(audio);
+            audio = a;
             break;
     }
-    defer sdl_audio_destroy(audio_owner);
+    defer sdl_audio_destroy(audio);
 
-    /* Move win_c2, depth_owner, and ov_tb into FrameState for the main loop */
-    cancel(d_ovtb);
-    cancel(d_winc);
+    /* Move active loop handles into FrameState, then restore them on exit
+     * so the exact LIFO defer chain above tears everything down automatically! */
     FrameState fs = FrameState {
-        .win = win_c2,
+        .dev = dev,
+        .audio = audio,
+        .win = win,
         .depth_owner = depth_owner,
         .depth_ref = depth_ref,
         .overlay_tb = ov_tb
     };
 
     run_app_loop.Result lr = run_app_loop(
-        dev, audio_ref, fs, p3_ref, p2_ref, ov_vb_ref, &meshes_view, smoke_mode
+        fs, p3_ref, p2_ref, ov_vb_ref, &meshes_view, smoke_mode
     );
     switch (lr) {
         case Error(fs_end, msg):
             printf("Render error: %s\n", msg);
-            destroy_frame_state(dev, fs_end);
+            dev = fs_end.dev;
+            audio = fs_end.audio;
+            win = fs_end.win;
+            depth_owner = fs_end.depth_owner;
+            ov_tb = fs_end.overlay_tb;
             return 1;
         case Done(fs_end, frames):
             printf("[Phase 4] Rendered %d frame(s) (3D + 2D Minimap) cleanly.\n", frames);
-            destroy_frame_state(dev, fs_end);
+            dev = fs_end.dev;
+            audio = fs_end.audio;
+            win = fs_end.win;
+            depth_owner = fs_end.depth_owner;
+            ov_tb = fs_end.overlay_tb;
             return 0;
     }
 }

@@ -162,5 +162,27 @@ CE tracks each linear field independently via per-field move-out and put-back (`
 
 **Payoff:** Prevents descriptor/memory leaks across early returns and loops, prevents invalid mode operations (e.g., reading a write-only handle), and keeps all `unsafe`/raw C pointer handling isolated in tiny reusable modules.
 
+---
+
+## 15. `do { defer ... break; } while (0);` for Returning a Linear Parent After Child Cleanup
+**Context:** A helper function takes a linear parent handle `dev`, creates temporary child resources (`tb`, `vb`, `ib`), and must **return** `dev` in both `Ok { .dev = dev }` and `Error { .dev = dev }` — while using LIFO `defer` to clean up children on any failure.
+
+**Why it matters:** Function-scope `defer` executes *after* the `return` expression is evaluated, so `return Error { .dev = dev }` would move `dev` before `defer dev = release(dev, child);` runs (caught statically by CE as a double-consume + leak!).
+
+**Pattern:** Scope child `defer`s inside `do { ... break; } while (0);`:
+```c
+const char *err_msg = NULL;
+do {
+    Ok(dev, tb) = gpu_create_upload_transfer_buf(dev, sz) else {
+        case Error(dev, msg): err_msg = msg; break;
+    };
+    defer dev = gpu_release_transfer_buf(dev, tb);
+    ...
+} while (0);
+if (err_msg != NULL) return Error { .dev = dev, .msg = err_msg };
+return Ok { .dev = dev };
+```
+On any `break;` or fall-through, the `do`-block's LIFO `defer`s run *before* `return`, leaving `dev` live and cleanly ready to return!
+
 
 
