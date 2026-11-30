@@ -1,6 +1,6 @@
 # Technical Design Document — `ce_sdl3_wrap` (SDL3 Linear Wrapper + 3D Robotron)
 
-> **Status:** Living Draft (v0.1) — to be refined as we build and test against `ce`.
+> **Status:** Current (`v0.3.0`) — reflects the shipped `ce` linear wrapper, `borrow`-based architecture, and 3D Robotron implementation.
 
 ## 1. Goals & Dual Purpose
 1. **Reusable Safe SDL3 Wrapper (`src/sdl3/`)**: Wrap SDL3's C API in **C Extended (`ce`)** using linear types, compile-time typestate, `defer`/`cancel`, spans (`[]T`), and module encapsulation so resource leaks, use-after-destroy, and invalid API call sequences become compile-time errors with zero runtime overhead.
@@ -12,74 +12,85 @@
 
 ## 2. Toolchain & Dependencies
 - **CE Compiler**: `E:\projects\c_extended\build\sdk\bin\ce.exe` (transpiles `.ce` -> C99 with `#line` directives)
-- **C99 Compiler**: MinGW-W64 `gcc` 15.2.0 (`x86_64-ucrt-posix-seh`)
-- **Platform Library**: **SDL3** (MinGW x64 prebuilt dev release vendored in `third_party/SDL3/`)
-- **3D Graphics API**: **SDL3 GPU API (`SDL_gpu.h`)**
-  - *Why SDL3 GPU API?* It ships directly inside SDL3 (no external OpenGL loader like GLAD needed), targets D3D12/Vulkan natively on Windows, and its explicit command buffers, render/copy passes, and mapped transfer buffers are an ideal testbed for CE's linear typestate system.
-  - *Shader Pipeline*: Keep shaders minimal (1 lit 3D mesh shader pair + 1 2D colored overlay shader pair). Compile offline to SPIR-V / DXIL bytecode arrays (e.g., via `dxc` or `glslc` if available, or precompiled headers). *(Fallback: if shader tooling adds friction on this machine, we can re-evaluate SDL3 + OpenGL 3.3 Core.)*
+- **C99 Compiler**: MinGW-W64 `gcc` 15.2.0 (`x86_64-ucrt-posix-seh`), compiled with `-Wall -Wextra -Werror -O2`
+- **Platform Library**: **SDL3 3.4.20** (MinGW x64 prebuilt dev release vendored in `third_party/SDL3/`)
+- **3D Graphics API**: **SDL3 GPU API (`SDL_gpu.h`)** targeting Direct3D 12 on Windows
+  - *Why SDL3 GPU API?* Ships directly inside SDL3 (no external OpenGL loader needed), targets D3D12/Vulkan natively, and its explicit command buffers, render/copy passes, and mapped transfer buffers are an ideal testbed for CE's linear typestate and `borrow` system.
+  - *Shader Pipeline*: Two HLSL SM 6.0 shader pairs (`mesh3d` lit 3D + `overlay2d` 2D HUD/minimap), compiled offline via vendored standalone **DXC 1.9** (`third_party/dxc/`, `shaders/compile_shaders.ps1`) with `-Zpc` (column-major matrices) into DXIL C byte-array headers (`shaders/*_dxil.h`).
+- **Audio**: **SDL3 `SDL_AudioStream`** (`src/sdl3/sdl_audio.ce`), 44.1 kHz mono `float32` 16-voice polyphonic retro arcade synthesizer.
 
 ---
 
-## 3. Proposed Repository Layout
+## 3. Repository Layout
 ```text
 ce_sdl3_wrap/
 ├── docs/
 │   ├── TDD.md               # This document
-│   └── GDD.md               # Game Design Document
-├── third_party/
-│   └── SDL3/                # Vendored SDL3 MinGW headers, import lib, and SDL3.dll
-├── shaders/                 # Source shaders + compiled C byte-array headers
+│   ├── GDD.md               # Game Design Document
+│   └── patterns.md          # Distilled CE SDK patterns & compiler feedback
+├── third_party/             # Gitignored vendored dependencies
+│   ├── SDL3/                # SDL3 3.4.20 MinGW x64 headers, import lib, and SDL3.dll
+│   └── dxc/                 # Standalone DXC 1.9 HLSL -> DXIL compiler
+├── shaders/                 # HLSL source shaders, compile_shaders.ps1, and *_dxil.h headers
 ├── src/
-│   ├── sdl3/                # Reusable CE linear wrapper modules
-│   │   ├── sdl_core.ce      # SdlCtx (SDL_Init / SDL_Quit), timing, events
-│   │   ├── sdl_window.ce    # SdlWindow<Unclaimed, Claimed>
-│   │   └── sdl_gpu.ce       # GpuDevice, GpuCmdBuf, GpuRenderPass, GpuCopyPass, Buffers, Pipelines
+│   ├── io/
+│   │   └── file.ce          # Encapsulated linear File<Read, Write> wrapper over FILE*
+│   ├── sdl3/                # Reusable CE linear wrapper modules (100% zero-aliasing)
+│   │   ├── sdl_core.ce      # SdlCtx (SDL_Init/SDL_Quit), timing, SdlInputState
+│   │   ├── sdl_gpu.ce       # SdlWindow<Unclaimed, Claimed>, GpuDevice, GpuCmdBuf,
+│   │   │                    # GpuRenderPass, GpuCopyPass, GpuTransferBuf<Unmapped, Mapped>,
+│   │   │                    # GpuBuffer, GpuTexture, GpuShader, GpuPipeline
+│   │   └── sdl_audio.ce     # Linear SdlAudio + 16-voice retro synth mixer
 │   ├── math/
-│   │   └── math3d.ce        # Vec2, Vec3, Vec4, Mat4, perspective/ortho/lookAt
+│   │   └── math3d.ce        # Column-major Vec2/Vec3/Vec4/Mat4, perspective/lookAt/inverse
 │   └── game/
-│       ├── meshes.ce        # Procedural 3D mesh generators (vertices/indices -> []Vertex)
-│       ├── camera.ce        # 3/4 view & Follow camera controllers
-│       ├── world.ce         # 3x3 sector arena, entities, collisions, wave spawner
-│       ├── minimap.ce       # 2D minimap geometry & overlay rendering
-│       └── main.ce          # Entry point (`boundary int main`), game loop
-└── build.ps1                # Helper script invoking `ce.exe build` with SDL3 include/lib flags
+│       ├── meshes.ce        # Procedural flat-shaded 3D meshes + contagiously linear GameMeshes
+│       ├── camera.ce        # Exact-lock 3/4 Oblique View & Mouse-Look Follow camera
+│       ├── world.ce         # 3x3 sector arena, 5 enemy types, humans, particles, attract AI
+│       ├── minimap.ce       # 2D tactical minimap, 7-seg score, Top-10 attract, initials picker, pause & F1 help
+│       ├── scores.ce        # Top-10 high-score persistence (%USERPROFILE%\.cerobotron\scores.txt)
+│       ├── settings.ce      # View mode & volume persistence (%USERPROFILE%\.cerobotron\settings.ini)
+│       └── main.ce          # Flat entry point (`boundary int main`), LIFO defer chain, game loop
+└── build.ps1                # Invokes `ce.exe build` with SDL3 flags, copies SDL3.dll, optional -RunSmoke
 ```
 
 ---
 
-## 4. CE Linear Wrapper Architecture (`src/sdl3/`)
+## 4. CE Linear Wrapper Architecture (`src/sdl3/` & `src/io/`)
 
 ### 4.1 Encapsulation Rules
-Using CE's module system (`import "sdl_gpu.ce";`), all primitive `linear struct` definitions live inside `src/sdl3/*.ce`. Game code can hold, move, and pass SDL3 handles by value, but **cannot** access raw `SDL_*` pointers, forge handles, call `transition()`, or call `forget()`.
+Using CE's module system (`import "../sdl3/sdl_gpu.ce";`), all primitive `linear struct` definitions live inside `src/sdl3/*.ce` and `src/io/file.ce`. Application code holds, moves, and borrows handles by value, and **cannot** access raw `SDL_*` / `FILE *` pointers, forge handles, call `transition()`, or call `forget()`.
 
-### 4.2 Planned Linear Types & Typestates
+### 4.2 Linear Types & Typestates
 
 | Type | States | Enforced Invariants |
 | :--- | :--- | :--- |
 | `SdlCtx` | *(unparameterized)* | Must call `sdl_quit(ctx)`. Guaranteed via `defer sdl_quit(ctx);`. |
-| `SdlWindow<Unclaimed, Claimed>` | `Unclaimed`, `Claimed` | Cannot destroy a window while claimed by a GPU device; must release from device first. |
-| `GpuDevice` | *(or Owner + Handle)* | Must destroy via `gpu_destroy_device`. See Section 4.3 for ergonomics experiment. |
-| `GpuCmdBuf<Recording>` | `Recording` | Acquired per frame; must end in `gpu_submit(cb)` or `gpu_cancel(cb)`. Ideal for `defer(cancel_cb) gpu_cancel(cb);` + `cancel(cancel_cb);`. |
-| `GpuRenderPass` | *(unparameterized)* | Created by consuming `GpuCmdBuf<Recording>`; `gpu_end_render_pass(rp)` returns `GpuCmdBuf<Recording>`. Prevents unclosed passes, nested passes, or submitting mid-pass! |
+| `SdlWindow<Unclaimed, Claimed>` | `Unclaimed`, `Claimed` | Cannot destroy a window while claimed by a GPU device; must call `gpu_release_window(dev, win)` first (`Claimed` -> `Unclaimed`). |
+| `GpuDevice` | *(unparameterized)* | Pure linear owner; passed as `borrow GpuDevice` to all resource ops and destroyed via `gpu_destroy_device(dev)` in LIFO `defer` order after all children are released. |
+| `GpuCmdBuf` | *(unparameterized)* | Acquired per frame; must end in `gpu_submit_cmd_buf(cb)` or `gpu_cancel_cmd_buf(cb)`. |
+| `GpuRenderPass` | *(unparameterized)* | Created by consuming `GpuCmdBuf`; `gpu_end_render_pass(rp)` returns `GpuCmdBuf`. Draw/bind calls take `borrow GpuRenderPass`. Statically prevents unclosed passes, nested passes, or submitting mid-pass. |
 | `GpuCopyPass` | *(unparameterized)* | Same consume-and-return discipline as `GpuRenderPass` for buffer/texture uploads. |
-| `GpuTransferBuf<Unmapped, Mapped>` | `Unmapped`, `Mapped` | Can only write to mapped span in `Mapped` state; can only submit copy or release in `Unmapped` state. |
-| `GpuBuffer` / `GpuTexture` / `GpuPipeline` / `GpuShader` | *(unparameterized)* | Must be explicitly released via `gpu_release_*` before device shutdown. |
+| `GpuTransferBuf<Unmapped, Mapped>` | `Unmapped`, `Mapped` | `gpu_map_transfer_buf` transitions `Unmapped` -> `Mapped` and yields a bounds-checked `[]uint8_t` span; `gpu_unmap_transfer_buf` transitions `Mapped` -> `Unmapped`; `gpu_release_transfer_buf` requires `Unmapped`. |
+| `GpuBuffer` / `GpuTexture` / `GpuPipeline` / `GpuShader` | *(unparameterized)* | Pure linear resources; bound/queried via `borrow` and explicitly released via `gpu_release_*` before device shutdown. |
+| `SdlAudio` | *(unparameterized)* | Pure linear wrapper over `SDL_AudioStream`; playback/pumping take `borrow SdlAudio`, teardown via `defer sdl_audio_destroy(audio);`. |
+| `File<Read, Write>` | `Read`, `Write` | Read/write functions enforce mode at compile time; `file_close(File<_>)` accepts either state. |
 
-### 4.3 Ergonomics Experiment: Pure Consume-and-Return vs. Linear Owner + Non-Linear Handle
-CE's SDK README highlights two patterns:
-1. **Pure Consume-and-Return** (`rp = gpu_draw_indexed(rp, ...)`): Maximum compile-time safety (e.g., `GpuRenderPass` cannot be used after `gpu_end_render_pass`).
-2. **Linear Owner + Non-Linear Handle** (`GpuDeviceOwner` + `SDL_GPUDevice *` or opaque `GpuDeviceRef`): Avoids threading `GpuDevice` through every single resource creation/release/draw call while `defer gpu_destroy_device(owner);` still guarantees cleanup.
-
-**Plan:**
-- Use **Linear Owner + Non-Linear Handle** (or opaque `GpuDeviceRef`) for `GpuDevice` so creating/destroying 20 meshes and pipelines doesn't require threading `device` through every struct and function.
-- Use **Pure Consume-and-Return** for `GpuCmdBuf`, `GpuRenderPass`, `GpuCopyPass`, and `GpuTransferBuf<Unmapped, Mapped>` where strict state sequencing is the whole point.
-- Evaluate whether threading `GpuRenderPass` across draw calls feels clean or noisy—and record findings in Section 7!
+### 4.3 Ownership & Borrowing Model (Finalized in `v0.3.0`)
+This project evaluated three generations of CE ownership patterns:
+1. **v0.1–v0.2.1 (`Owner + Ref` aliasing):** `GpuDeviceOwner` + `GpuDeviceRef` and `GpuMeshOwner` + `GpuMeshView` worked, but required duplicate handle types and could not statically enforce parent-child teardown ordering.
+2. **v0.2.2–v0.2.3 (Pure consume-and-return + LIFO `defer` + `defer return`):** Eliminated parent aliasing (`GpuDevice`, `SdlAudio`) and statically verified teardown ordering, but still required threading `dev` back through every `Ok`/`Error` return and keeping `*Ref` views for draw-loop assets.
+3. **v0.3.0 (100% Pure Linear + `borrow` Parameters — Current):**
+   - **Zero aliasing:** Every `*Ref`, `*Owner`, and `*View` type was removed across the entire codebase.
+   - **Non-consuming operations take `borrow`:** `borrow GpuDevice`, `borrow SdlWindow<_>`, `borrow GpuBuffer`, `borrow GpuTexture`, `borrow GpuPipeline`, `borrow GpuRenderPass`, `borrow GameMeshes`, `borrow GpuMesh`, and `borrow SdlAudio` allow direct read/bind/create/destroy calls without consuming or re-threading the owner.
+   - **Consuming operations stay strict:** Destruction (`gpu_destroy_device`, `gpu_release_*`), typestate transitions (`Unclaimed` <-> `Claimed`, `Unmapped` <-> `Mapped`), and scoped pass tokens (`GpuCmdBuf` -> `GpuRenderPass` -> `GpuCmdBuf`) still consume and return linearly.
+   - **Minimal `FrameState`:** Because `dev`, `win`, `audio`, `pipelines`, and `meshes` live in `main()` with LIFO `defer`s and are passed as `borrow`, `struct FrameState` only holds the 2 linear handles mutated/swapped across frames (`GpuTexture depth` and `GpuTransferBuf<Unmapped> overlay_tb`).
 
 ### 4.4 Safe Data Uploads with Spans (`[]T`)
-All mesh/uniform upload functions accept CE bounds-checked spans (`const []Vertex`, `const []uint16_t`, `const []uint8_t`) instead of raw `(const void *ptr, size_t size)` pairs, eliminating byte-size calculation mismatches at the wrapper boundary.
+All mesh/uniform upload functions accept CE bounds-checked spans (`const []Vertex3D`, `const []uint16_t`, `const []uint8_t`, `const []Vertex2D`) instead of raw `(const void *ptr, size_t size)` pairs, eliminating byte-size calculation mismatches at the wrapper boundary.
 
 ### 4.5 Composite Linear Asset Structs
-Game-level GPU resources are grouped into contagiously linear structs:
+Game-level GPU resources are grouped into contagiously linear structs with zero `Owner`/`View` duplication:
 ```c
 struct GpuMesh {
     GpuBuffer vb;
@@ -88,6 +99,7 @@ struct GpuMesh {
 };
 
 struct GameMeshes {
+    GpuMesh arena;
     GpuMesh player;
     GpuMesh grunt;
     GpuMesh hulk;
@@ -98,7 +110,7 @@ struct GameMeshes {
     GpuMesh bullet;
 };
 ```
-Because CE tracks per-field linear ownership, `destroy_game_meshes(GameMeshes m)` is statically verified to release every single buffer without leaking any field.
+Draw calls borrow `borrow GameMeshes meshes` (passing `meshes.grunt` directly as `borrow GpuMesh`), while `destroy_game_meshes(borrow GpuDevice dev, GameMeshes m)` is statically verified by CE's per-field linear tracking to release every single vertex and index buffer without leaking any field.
 
 ---
 
@@ -126,26 +138,25 @@ Because CE tracks per-field linear ownership, `destroy_game_meshes(GameMeshes m)
 
 ---
 
-## 6. Milestones
-- **Phase 0 — Toolchain & SDL3 Setup**: Download/vendor SDL3 MinGW x64 dev package; verify `ce.exe build` compiles and links a minimal SDL3 window on Windows.
-- **Phase 1 — `src/sdl3/` Core Wrapper**: Implement `sdl_core.ce`, `sdl_window.ce`, `sdl_gpu.ce` with linear types/typestates; render a solid cleared frame with clean `defer` teardown.
-- **Phase 2 — 3D Pipeline & Camera**: Shaders, depth buffer, `math3d.ce`, procedural meshes, 3×3 arena floor/walls, 3/4 view + Follow camera toggle.
-- **Phase 3 — Robotron Gameplay**: Player movement & firing, enemy AI (Grunts, Hulks, Spheroids, Enforcers, Electrodes, Humans), collision detection, waves, lives/score.
-- **Phase 4 — 2D Minimap & Polish**: Dynamic 2D overlay pipeline, live minimap with viewport indicator, HUD elements, hit feedback.
-- **Phase 5 — CE Evaluation & SDK Feedback**: Review friction points, compiler gaps, and draft concrete pattern suggestions for the CE SDK.
+## 6. Milestones (Completed)
+- **Phase 0 — Toolchain & SDL3 Setup (`v0.1.0`)**: Vendored SDL3 3.4.20 MinGW x64 and DXC 1.9; verified `ce.exe build` + D3D12 smoke test.
+- **Phase 1 — `src/sdl3/` Core Wrapper (`v0.1.0`)**: Implemented `sdl_core.ce` and `sdl_gpu.ce` with linear types/typestates and LIFO `defer` teardown.
+- **Phase 2 — 3D Pipeline & Camera (`v0.1.0`)**: Compiled HLSL SM 6.0 shaders to DXIL, built `math3d.ce`, 9 procedural flat-shaded 3D meshes, depth-buffer swap-on-resize, and exact-lock 3/4 Oblique + Mouse-Look Follow cameras.
+- **Phase 3 — Robotron Gameplay (`v0.1.0`)**: Implemented full Robotron loop in `world.ce` (5 enemy types, humans, particles, death & wave-clear transitions, attract AI, Top-10 scores & settings via linear `File<Read, Write>`).
+- **Phase 4 — 2D Minimap, Audio & Polish (`v0.1.0`–`v0.2.0`)**: Dynamic 2D overlay pipeline (`minimap.ce` — tactical minimap, 7-seg score, Top-10 attract screen, 7×4 initials picker, `P` pause, `F1` help, volume toast) and linear 16-voice retro synth audio (`sdl_audio.ce`).
+- **Phase 5 — CE Evaluation, Compiler Enhancements & `borrow` Refactor (`v0.2.1`–`v0.3.0`)**: Filed and verified `chrhlnd/c_extended` issues `#1`–`#8`, refactored to flat destructuring, LIFO `defer`, `defer return`, and finally 100% zero-aliasing `borrow` parameters in `v0.3.0`.
 
 ---
 
 ## 7. CE Robustness & SDK Pattern Investigation Log
-*(To be updated continuously as we hit real compiler behavior and design trade-offs.)*
 
-### Hypotheses to Test
-- [ ] **C Header Interop**: How smoothly does `ce` handle `#include <SDL3/SDL.h>` with `extern type`, C macros (`SDL_INIT_VIDEO`), and C99 designated initializers on SDL3 structs?
-- [ ] **Error-Handling Nesting**: Does `defer` + early return eliminate the nested `switch` pyramid seen in `winsock_demo.ce` when initializing 5+ sequential SDL3 resources?
-- [ ] **Linear Pass Threading**: How ergonomic is threading `GpuRenderPass` across dozens of `draw_mesh` calls inside loops?
-- [ ] **Parent-Child Lifetime Ordering**: How cleanly can we prevent destroying `GpuDevice` while a `GpuBuffer` or `SdlWindow<Claimed>` is still alive?
-- [ ] **Resize / Recreation Loops**: Releasing and recreating a linear `GpuTexture` (depth buffer) on window resize inside the main loop without triggering loop-consume-mismatch errors.
-- [ ] **Static/Dynamic Linear Collections**: Whether `vec_demo.ce`'s concrete linear container pattern is needed for dynamic GPU resources, or if static composite structs suffice.
+### Hypotheses Tested
+- [x] **C Header Interop**: Smooth — `#include <SDL3/SDL.h>` works cleanly with `extern type` and `extern` declarations; C macros and struct field accesses pass through directly.
+- [x] **Error-Handling Nesting**: Solved via CE's flat destructuring `Variant(x) = expr else { case ... };` (`#3`) + 1-variant omission (`#4`) + exit-point LIFO `defer` (`#5`), flattening `main()` from 12 levels to 1.
+- [x] **Linear Pass Threading**: Initially threaded `rp = draw(rp, ...)` cleanly; in `v0.3.0`, `borrow GpuRenderPass` removed even the `rp =` reassignment boilerplate while keeping `gpu_begin_render_pass` / `gpu_end_render_pass` strictly consume-and-return.
+- [x] **Parent-Child Lifetime Ordering**: Statically enforced via pure linear `GpuDevice` / `SdlAudio` + exit-point LIFO `defer` + `borrow` parameters (no `*Owner`/`*Ref` aliasing).
+- [x] **Resize / Recreation Loops**: Cleanly solved by allocating the replacement `GpuTexture` first, then releasing the old one and reassigning inside the `Ok` arm so loop invariance holds on error.
+- [x] **Static/Dynamic Linear Collections**: Static contagiously linear composite structs (`GameMeshes`, `FrameState`) sufficed for all game assets without needing dynamic linear vectors.
 
 ### Findings Log
 - **Phase 0 — C Header & Macro Interop (Smooth)**: `#include <SDL3/SDL.h>` works cleanly in `.ce` files. Only `extern type SDL_*;` and `extern <fn>(...);` declarations are required; C macros (`SDL_INIT_VIDEO`, `SDL_GPU_SHADERFORMAT_DXIL`, `SDL_EVENT_QUIT`, `SDLK_ESCAPE`) and struct field accesses (`ev.key.key`) pass through to C99 without extra boilerplate.
@@ -182,3 +193,4 @@ Because CE tracks per-field linear ownership, `destroy_game_meshes(GameMeshes m)
 - **CE Local `borrow` Feature Verified (100% Zero Aliasing Across Entire Codebase)**:
   - Removed **every** remaining `*Ref` / `*Owner` / `*View` alias type (`GpuBufferRef`, `GpuTextureRef`, `GpuPipelineRef`, `GpuMeshOwner`/`GpuMeshView`, `GameMeshesOwner`/`GameMeshesView`) using `borrow` parameters (`borrow GpuDevice`, `borrow SdlWindow<_>`, `borrow GpuBuffer`, `borrow GpuTexture`, `borrow GpuPipeline`, `borrow GpuRenderPass`, `borrow GameMeshes`, `borrow GpuMesh`, `borrow SdlAudio`).
   - `FrameState` shrunk to just the 2 per-frame mutable handles (`depth`, `overlay_tb`), and all 11 GPU/Window/Audio/File resource types are now 100% linear with zero raw pointer aliasing. Compiled with zero warnings on the first try under GCC 15 `-Wall -Wextra -Werror` and passed `.\build.ps1 -RunSmoke`.
+  - Also verified against the follow-up `ce.exe` update rejecting mixed `borrow` + consumed arguments of the same variable in a single call, and opened [chrhlnd/c_extended#8](https://github.com/chrhlnd/c_extended/issues/8) to align the SDK README with `borrow`-first guidance.
