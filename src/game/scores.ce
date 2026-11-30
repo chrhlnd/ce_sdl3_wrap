@@ -1,0 +1,151 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <direct.h>
+
+extern type FILE;
+extern const char *getenv(const char *name);
+extern int _mkdir(const char *dirname);
+extern FILE *fopen(const char *filename, const char *mode);
+extern int fclose(FILE *stream);
+extern int fprintf(FILE *stream, const char *fmt, ...);
+extern int fscanf(FILE *stream, const char *fmt, ...);
+extern int snprintf(char *buf, size_t n, const char *fmt, ...);
+extern int printf(const char *fmt, ...);
+
+enum {
+    HIGH_SCORE_COUNT = 10
+};
+
+typedef struct HighScoreEntry {
+    char name[4]; /* 3 uppercase chars + NUL */
+    int  score;
+} HighScoreEntry;
+
+typedef struct HighScoreBoard {
+    HighScoreEntry entries[HIGH_SCORE_COUNT];
+    int            last_inserted_rank; /* 0..9 or -1 */
+} HighScoreBoard;
+
+static void set_entry(HighScoreEntry *e, const char *name3, int score) {
+    e->name[0] = name3[0];
+    e->name[1] = name3[1];
+    e->name[2] = name3[2];
+    e->name[3] = '\0';
+    e->score = score;
+}
+
+static void scores_fill_defaults(HighScoreBoard *b) {
+    /* Classic arcade-style fabricated defaults to beat */
+    set_entry(&b->entries[0], "JAR", 45000);
+    set_entry(&b->entries[1], "LDM", 38000);
+    set_entry(&b->entries[2], "BOT", 31000);
+    set_entry(&b->entries[3], "NEO", 25000);
+    set_entry(&b->entries[4], "CPU", 20000);
+    set_entry(&b->entries[5], "ZAP", 15000);
+    set_entry(&b->entries[6], "VEX", 11000);
+    set_entry(&b->entries[7], "PIX",  7500);
+    set_entry(&b->entries[8], "BIT",  4500);
+    set_entry(&b->entries[9], "ACE",  2000);
+    b->last_inserted_rank = -1;
+}
+
+static void scores_sort_desc(HighScoreBoard *b) {
+    for (int i = 0; i < HIGH_SCORE_COUNT; i = i + 1) {
+        for (int j = i + 1; j < HIGH_SCORE_COUNT; j = j + 1) {
+            if (b->entries[j].score > b->entries[i].score) {
+                HighScoreEntry tmp = b->entries[i];
+                b->entries[i] = b->entries[j];
+                b->entries[j] = tmp;
+            }
+        }
+    }
+}
+
+static int scores_build_paths(char *dir_out, size_t dir_cap, char *file_out, size_t file_cap) {
+    const char *home = getenv("USERPROFILE");
+    if (home == NULL || home[0] == '\0') {
+        snprintf(dir_out, dir_cap, ".cerobotron");
+        snprintf(file_out, file_cap, ".cerobotron\\scores.txt");
+        return 1;
+    }
+    snprintf(dir_out, dir_cap, "%s\\.cerobotron", home);
+    snprintf(file_out, file_cap, "%s\\.cerobotron\\scores.txt", home);
+    return 1;
+}
+
+void scores_save(const HighScoreBoard *b) {
+    char dir_path[512];
+    char file_path[512];
+    scores_build_paths(dir_path, sizeof(dir_path), file_path, sizeof(file_path));
+    _mkdir(dir_path);
+
+    FILE *f = fopen(file_path, "w");
+    if (f == NULL) {
+        printf("[Scores] Warning: could not write %s\n", file_path);
+        return;
+    }
+    for (int i = 0; i < HIGH_SCORE_COUNT; i = i + 1) {
+        fprintf(f, "%s %d\n", b->entries[i].name, b->entries[i].score);
+    }
+    fclose(f);
+}
+
+void scores_load(HighScoreBoard *b) {
+    scores_fill_defaults(b);
+
+    char dir_path[512];
+    char file_path[512];
+    scores_build_paths(dir_path, sizeof(dir_path), file_path, sizeof(file_path));
+
+    FILE *f = fopen(file_path, "r");
+    if (f == NULL) {
+        /* First run: persist fabricated arcade defaults */
+        scores_save(b);
+        return;
+    }
+
+    int loaded = 0;
+    while (loaded < HIGH_SCORE_COUNT) {
+        char buf[16];
+        int sc = 0;
+        if (fscanf(f, "%15s %d", buf, &sc) != 2) {
+            break;
+        }
+        char n0 = (buf[0] != '\0') ? buf[0] : 'A';
+        char n1 = (buf[0] != '\0' && buf[1] != '\0') ? buf[1] : 'A';
+        char n2 = (buf[0] != '\0' && buf[1] != '\0' && buf[2] != '\0') ? buf[2] : 'A';
+        b->entries[loaded].name[0] = n0;
+        b->entries[loaded].name[1] = n1;
+        b->entries[loaded].name[2] = n2;
+        b->entries[loaded].name[3] = '\0';
+        b->entries[loaded].score = sc;
+        loaded = loaded + 1;
+    }
+    fclose(f);
+
+    if (loaded > 0) {
+        scores_sort_desc(b);
+    }
+}
+
+int scores_qualifies(const HighScoreBoard *b, int score) {
+    return (score > b->entries[HIGH_SCORE_COUNT - 1].score) ? 1 : 0;
+}
+
+int scores_insert_and_save(HighScoreBoard *b, const char *name3, int score) {
+    if (!scores_qualifies(b, score)) {
+        b->last_inserted_rank = -1;
+        return -1;
+    }
+    int pos = HIGH_SCORE_COUNT - 1;
+    while (pos > 0 && score > b->entries[pos - 1].score) {
+        b->entries[pos] = b->entries[pos - 1];
+        pos = pos - 1;
+    }
+    set_entry(&b->entries[pos], name3, score);
+    b->last_inserted_rank = pos;
+    scores_save(b);
+    printf("[Scores] New High Score #%d: %s - %d\n", pos + 1, b->entries[pos].name, score);
+    return pos;
+}
