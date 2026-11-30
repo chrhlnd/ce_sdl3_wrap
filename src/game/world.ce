@@ -1,0 +1,594 @@
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+#include <math.h>
+#include <stdio.h>
+
+import "../math/math3d.ce";
+
+extern int printf(const char *fmt, ...);
+extern void *memset(void *p, int v, size_t n);
+extern float atan2f(float y, float x);
+
+enum {
+    MAX_ENEMIES   = 128,
+    MAX_HUMANS    = 24,
+    MAX_BULLETS   = 160,
+    MAX_PARTICLES = 160,
+
+    ENEMY_GRUNT     = 0,
+    ENEMY_HULK      = 1,
+    ENEMY_ELECTRODE = 2,
+    ENEMY_SPHEROID  = 3,
+    ENEMY_ENFORCER  = 4
+};
+
+float world_arena_half_w(void) { return 48.0f; }
+float world_arena_half_h(void) { return 27.0f; }
+
+typedef struct Enemy {
+    int   active;
+    int   kind;
+    Vec3  pos;
+    Vec3  vel;
+    float yaw;
+    float radius;
+    float timer;      /* spawner / fire / wander timer */
+    float flash;      /* hit flash (e.g. Hulk knockback) */
+} Enemy;
+
+typedef struct Human {
+    int   active;
+    Vec3  pos;
+    Vec3  dir;
+    float timer;
+} Human;
+
+typedef struct Bullet {
+    int   active;
+    int   is_enemy;   /* 0 = player bolt, 1 = enforcer spark */
+    Vec3  pos;
+    Vec3  vel;
+    float yaw;
+    float life;
+} Bullet;
+
+typedef struct Particle {
+    int   active;
+    Vec3  pos;
+    Vec3  vel;
+    float r;
+    float g;
+    float b;
+    float life;
+    float max_life;
+    float scale;
+} Particle;
+
+typedef struct WorldState {
+    uint32_t rng;
+
+    /* Player */
+    Vec3  player_pos;
+    float player_yaw;
+    float fire_cd;
+    float invuln_timer;
+    int   lives;
+    int   game_over;
+    int   score;
+    int   next_extra_life;
+    int   wave;
+    float wave_grace;
+    int   human_combo;
+    int   remaining_targets; /* Grunts + Spheroids + Enforcers */
+
+    /* Pools */
+    Enemy    enemies[MAX_ENEMIES];
+    Human    humans[MAX_HUMANS];
+    Bullet   bullets[MAX_BULLETS];
+    Particle particles[MAX_PARTICLES];
+} WorldState;
+
+/* =========================================================================
+ * Deterministic PRNG & Math Helpers
+ * ========================================================================= */
+static uint32_t rng_next(WorldState *w) {
+    uint32_t x = w->rng;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    w->rng = x;
+    return x;
+}
+
+static float rng_float01(WorldState *w) {
+    return (float)(rng_next(w) & 0x00FFFFFFu) / 16777216.0f;
+}
+
+static float rng_range(WorldState *w, float lo, float hi) {
+    return lo + (hi - lo) * rng_float01(w);
+}
+
+static float clamp_arena_x(float x, float margin) {
+    float lim = 48.0f - margin;
+    if (x < -lim) return -lim;
+    if (x >  lim) return  lim;
+    return x;
+}
+
+static float clamp_arena_z(float z, float margin) {
+    float lim = 27.0f - margin;
+    if (z < -lim) return -lim;
+    if (z >  lim) return  lim;
+    return z;
+}
+
+static float dist2_xz(Vec3 a, Vec3 b) {
+    float dx = a.x - b.x;
+    float dz = a.z - b.z;
+    return dx * dx + dz * dz;
+}
+
+static void add_score(WorldState *w, int pts) {
+    w->score = w->score + pts;
+    while (w->score >= w->next_extra_life) {
+        w->lives = w->lives + 1;
+        w->next_extra_life = w->next_extra_life + 25000;
+        printf("[Robotron] EXTRA LIFE! Lives: %d (Score: %d)\n", w->lives, w->score);
+    }
+}
+
+static void spawn_burst(WorldState *w, Vec3 pos, float r, float g, float b, int count, float speed) {
+    int spawned = 0;
+    for (int i = 0; i < MAX_PARTICLES && spawned < count; i = i + 1) {
+        if (!w->particles[i].active) {
+            float ang = rng_range(w, 0.0f, 6.283185f);
+            float spd = rng_range(w, speed * 0.4f, speed);
+            w->particles[i].active = 1;
+            w->particles[i].pos = vec3_make(pos.x, 0.8f, pos.z);
+            w->particles[i].vel = vec3_make(cosf(ang) * spd, rng_range(w, 2.0f, 6.5f), sinf(ang) * spd);
+            w->particles[i].r = r;
+            w->particles[i].g = g;
+            w->particles[i].b = b;
+            w->particles[i].max_life = rng_range(w, 0.25f, 0.55f);
+            w->particles[i].life = w->particles[i].max_life;
+            w->particles[i].scale = rng_range(w, 0.45f, 0.95f);
+            spawned = spawned + 1;
+        }
+    }
+}
+
+static Vec3 pick_safe_spawn(WorldState *w, float min_dist_from_player) {
+    float min_d2 = min_dist_from_player * min_dist_from_player;
+    for (int attempt = 0; attempt < 32; attempt = attempt + 1) {
+        Vec3 p = vec3_make(
+            rng_range(w, -(48.0f - 2.5f), 48.0f - 2.5f),
+            0.0f,
+            rng_range(w, -(27.0f - 2.5f), 27.0f - 2.5f)
+        );
+        if (dist2_xz(p, w->player_pos) >= min_d2) {
+            return p;
+        }
+    }
+    return vec3_make(48.0f - 4.0f, 0.0f, 27.0f - 4.0f);
+}
+
+static void spawn_enemy(WorldState *w, int kind, Vec3 pos) {
+    for (int i = 0; i < MAX_ENEMIES; i = i + 1) {
+        if (!w->enemies[i].active) {
+            Enemy *e = &w->enemies[i];
+            memset(e, 0, sizeof(Enemy));
+            e->active = 1;
+            e->kind = kind;
+            e->pos = pos;
+            e->yaw = rng_range(w, 0.0f, 6.283185f);
+            if (kind == ENEMY_GRUNT) {
+                e->radius = 0.75f;
+            } else if (kind == ENEMY_HULK) {
+                e->radius = 1.15f;
+                e->timer = rng_range(w, 1.0f, 3.0f);
+            } else if (kind == ENEMY_ELECTRODE) {
+                e->radius = 0.65f;
+            } else if (kind == ENEMY_SPHEROID) {
+                e->radius = 0.95f;
+                float ang = rng_range(w, 0.0f, 6.283185f);
+                e->vel = vec3_make(cosf(ang) * 7.5f, 0.0f, sinf(ang) * 7.5f);
+                e->timer = rng_range(w, 3.5f, 6.5f);
+            } else {
+                /* ENEMY_ENFORCER */
+                e->radius = 0.72f;
+                e->timer = rng_range(w, 1.2f, 2.5f);
+            }
+            return;
+        }
+    }
+}
+
+static void spawn_human(WorldState *w, Vec3 pos) {
+    for (int i = 0; i < MAX_HUMANS; i = i + 1) {
+        if (!w->humans[i].active) {
+            float ang = rng_range(w, 0.0f, 6.283185f);
+            w->humans[i].active = 1;
+            w->humans[i].pos = pos;
+            w->humans[i].dir = vec3_make(cosf(ang), 0.0f, sinf(ang));
+            w->humans[i].timer = rng_range(w, 1.5f, 4.0f);
+            return;
+        }
+    }
+}
+
+static void spawn_bullet(WorldState *w, int is_enemy, Vec3 pos, Vec3 dir, float speed) {
+    for (int i = 0; i < MAX_BULLETS; i = i + 1) {
+        if (!w->bullets[i].active) {
+            Bullet *b = &w->bullets[i];
+            b->active = 1;
+            b->is_enemy = is_enemy;
+            b->pos = pos;
+            b->vel = vec3_scale(dir, speed);
+            b->yaw = atan2f(-dir.x, -dir.z);
+            b->life = is_enemy ? 4.5f : 1.6f;
+            return;
+        }
+    }
+}
+
+void world_start_wave(WorldState *w, int wave_num) {
+    w->wave = wave_num;
+    w->wave_grace = 1.4f;
+    w->human_combo = 0;
+
+    memset(w->enemies, 0, sizeof(w->enemies));
+    memset(w->humans, 0, sizeof(w->humans));
+    memset(w->bullets, 0, sizeof(w->bullets));
+
+    int num_grunts     = 14 + wave_num * 6;
+    if (num_grunts > 64) num_grunts = 64;
+    int num_electrodes = 10 + wave_num * 3;
+    if (num_electrodes > 28) num_electrodes = 28;
+    int num_hulks      = (wave_num >= 2) ? (2 + wave_num) : 0;
+    if (num_hulks > 10) num_hulks = 10;
+    int num_spheroids  = (wave_num >= 3) ? (wave_num - 1) : 0;
+    if (num_spheroids > 8) num_spheroids = 8;
+    int num_humans     = 6 + (wave_num % 4) * 2;
+    if (num_humans > MAX_HUMANS) num_humans = MAX_HUMANS;
+
+    for (int i = 0; i < num_grunts; i = i + 1) {
+        spawn_enemy(w, ENEMY_GRUNT, pick_safe_spawn(w, 12.0f));
+    }
+    for (int i = 0; i < num_hulks; i = i + 1) {
+        spawn_enemy(w, ENEMY_HULK, pick_safe_spawn(w, 14.0f));
+    }
+    for (int i = 0; i < num_electrodes; i = i + 1) {
+        spawn_enemy(w, ENEMY_ELECTRODE, pick_safe_spawn(w, 10.0f));
+    }
+    for (int i = 0; i < num_spheroids; i = i + 1) {
+        spawn_enemy(w, ENEMY_SPHEROID, pick_safe_spawn(w, 16.0f));
+    }
+    for (int i = 0; i < num_humans; i = i + 1) {
+        spawn_human(w, pick_safe_spawn(w, 9.0f));
+    }
+
+    w->remaining_targets = num_grunts + num_spheroids;
+    printf("[Robotron] === WAVE %d === (Grunts=%d Hulks=%d Spheroids=%d Electrodes=%d Humans=%d)\n",
+           wave_num, num_grunts, num_hulks, num_spheroids, num_electrodes, num_humans);
+}
+
+void world_init(WorldState *w, uint32_t seed) {
+    memset(w, 0, sizeof(WorldState));
+    w->rng = (seed != 0) ? seed : 0xC0FFEE42u;
+    w->player_pos = vec3_make(0.0f, 0.0f, 0.0f);
+    w->player_yaw = 0.0f;
+    w->lives = 3;
+    w->game_over = 0;
+    w->score = 0;
+    w->next_extra_life = 25000;
+    world_start_wave(w, 1);
+}
+
+/* Ray-plane intersection (y = 0.85) for 3/4 view mouse aiming */
+int world_ray_pick_xz(Mat4 view_proj, float mouse_x, float mouse_y, float win_w, float win_h, Vec3 *out_hit) {
+    if (win_w < 1.0f || win_h < 1.0f) {
+        return 0;
+    }
+    Mat4 inv_vp;
+    if (!mat4_inverse(view_proj, &inv_vp)) {
+        return 0;
+    }
+    float ndc_x = (mouse_x / win_w) * 2.0f - 1.0f;
+    float ndc_y = 1.0f - (mouse_y / win_h) * 2.0f;
+
+    Vec4 p_near; p_near.x = ndc_x; p_near.y = ndc_y; p_near.z = 0.0f; p_near.w = 1.0f;
+    Vec4 p_far;  p_far.x  = ndc_x; p_far.y  = ndc_y; p_far.z  = 1.0f; p_far.w = 1.0f;
+
+    Vec4 wn = mat4_mul_vec4(inv_vp, p_near);
+    Vec4 wf = mat4_mul_vec4(inv_vp, p_far);
+    if (wn.w > -0.00001f && wn.w < 0.00001f) return 0;
+    if (wf.w > -0.00001f && wf.w < 0.00001f) return 0;
+
+    Vec3 o = vec3_make(wn.x / wn.w, wn.y / wn.w, wn.z / wn.w);
+    Vec3 f = vec3_make(wf.x / wf.w, wf.y / wf.w, wf.z / wf.w);
+    Vec3 d = vec3_sub(f, o);
+
+    if (d.y > -0.0001f && d.y < 0.0001f) {
+        return 0;
+    }
+    float t = (0.85f - o.y) / d.y;
+    if (t < 0.0f) {
+        return 0;
+    }
+    *out_hit = vec3_make(o.x + d.x * t, 0.0f, o.z + d.z * t);
+    return 1;
+}
+
+static void trigger_player_hit(WorldState *w) {
+    if (w->invuln_timer > 0.0f || w->wave_grace > 0.0f || w->game_over) {
+        return;
+    }
+    w->lives = w->lives - 1;
+    spawn_burst(w, w->player_pos, 0.2f, 0.95f, 1.0f, 24, 16.0f);
+
+    if (w->lives <= 0) {
+        w->game_over = 1;
+        printf("[Robotron] GAME OVER! Final Score: %d (Wave %d) - Press R to restart.\n", w->score, w->wave);
+        return;
+    }
+
+    w->invuln_timer = 2.2f;
+    /* Clear enemy bullets and push nearby enemies away for fair respawn */
+    for (int i = 0; i < MAX_BULLETS; i = i + 1) {
+        if (w->bullets[i].active && w->bullets[i].is_enemy) {
+            w->bullets[i].active = 0;
+        }
+    }
+    for (int i = 0; i < MAX_ENEMIES; i = i + 1) {
+        if (w->enemies[i].active) {
+            Vec3 away = vec3_sub(w->enemies[i].pos, w->player_pos);
+            away.y = 0.0f;
+            float d = vec3_len(away);
+            if (d < 10.0f) {
+                Vec3 dir = (d > 0.01f) ? vec3_scale(away, 1.0f / d) : vec3_make(1.0f, 0.0f, 0.0f);
+                w->enemies[i].pos.x = clamp_arena_x(w->player_pos.x + dir.x * 11.0f, 1.5f);
+                w->enemies[i].pos.z = clamp_arena_z(w->player_pos.z + dir.z * 11.0f, 1.5f);
+            }
+        }
+    }
+    printf("[Robotron] Player hit! Lives remaining: %d\n", w->lives);
+}
+
+void world_fire_player(WorldState *w, Vec3 aim_dir_xz) {
+    if (w->game_over || w->fire_cd > 0.0f) {
+        return;
+    }
+    Vec3 dir = vec3_norm(vec3_make(aim_dir_xz.x, 0.0f, aim_dir_xz.z));
+    w->player_yaw = atan2f(-dir.x, -dir.z);
+    /* Right vector perpendicular to dir on XZ plane for twin blaster pods */
+    Vec3 right = vec3_make(-dir.z, 0.0f, dir.x);
+    Vec3 left_muzzle  = vec3_add(vec3_add(w->player_pos, vec3_scale(dir, 0.8f)), vec3_scale(right, -0.45f));
+    Vec3 right_muzzle = vec3_add(vec3_add(w->player_pos, vec3_scale(dir, 0.8f)), vec3_scale(right,  0.45f));
+
+    spawn_bullet(w, 0, left_muzzle,  dir, 58.0f);
+    spawn_bullet(w, 0, right_muzzle, dir, 58.0f);
+    w->fire_cd = 0.11f;
+}
+
+void world_update(WorldState *w, Vec3 move_dir_xz, float dt) {
+    /* Always animate particles even on Game Over */
+    for (int i = 0; i < MAX_PARTICLES; i = i + 1) {
+        if (w->particles[i].active) {
+            Particle *p = &w->particles[i];
+            p->life = p->life - dt;
+            if (p->life <= 0.0f) {
+                p->active = 0;
+            } else {
+                p->pos = vec3_add(p->pos, vec3_scale(p->vel, dt));
+                p->vel.y = p->vel.y - 16.0f * dt;
+                if (p->pos.y < 0.1f) {
+                    p->pos.y = 0.1f;
+                    p->vel.y = -p->vel.y * 0.35f;
+                }
+            }
+        }
+    }
+
+    if (w->game_over) {
+        return;
+    }
+
+    if (w->fire_cd > 0.0f) w->fire_cd = w->fire_cd - dt;
+    if (w->invuln_timer > 0.0f) w->invuln_timer = w->invuln_timer - dt;
+    if (w->wave_grace > 0.0f) w->wave_grace = w->wave_grace - dt;
+
+    /* Move player */
+    float player_speed = 19.0f;
+    w->player_pos.x = clamp_arena_x(w->player_pos.x + move_dir_xz.x * player_speed * dt, 1.1f);
+    w->player_pos.z = clamp_arena_z(w->player_pos.z + move_dir_xz.z * player_speed * dt, 1.1f);
+
+    /* Update bullets & bullet-enemy / bullet-player collisions */
+    for (int i = 0; i < MAX_BULLETS; i = i + 1) {
+        if (!w->bullets[i].active) continue;
+        Bullet *b = &w->bullets[i];
+        b->life = b->life - dt;
+        b->pos.x = b->pos.x + b->vel.x * dt;
+        b->pos.z = b->pos.z + b->vel.z * dt;
+
+        if (b->life <= 0.0f ||
+            b->pos.x < -48.0f || b->pos.x > 48.0f ||
+            b->pos.z < -27.0f || b->pos.z > 27.0f) {
+            b->active = 0;
+            continue;
+        }
+
+        if (b->is_enemy) {
+            if (dist2_xz(b->pos, w->player_pos) < 0.95f * 0.95f) {
+                b->active = 0;
+                trigger_player_hit(w);
+            }
+        } else {
+            for (int j = 0; j < MAX_ENEMIES; j = j + 1) {
+                if (!w->enemies[j].active) continue;
+                Enemy *e = &w->enemies[j];
+                float hit_r = e->radius + 0.35f;
+                if (dist2_xz(b->pos, e->pos) < hit_r * hit_r) {
+                    b->active = 0;
+                    if (e->kind == ENEMY_HULK) {
+                        /* Indestructible! Knock back along bullet direction */
+                        Vec3 push = vec3_norm(vec3_make(b->vel.x, 0.0f, b->vel.z));
+                        e->pos.x = clamp_arena_x(e->pos.x + push.x * 1.4f, 1.4f);
+                        e->pos.z = clamp_arena_z(e->pos.z + push.z * 1.4f, 1.4f);
+                        e->flash = 0.14f;
+                        spawn_burst(w, e->pos, 0.4f, 1.0f, 0.3f, 4, 9.0f);
+                    } else {
+                        e->active = 0;
+                        if (e->kind == ENEMY_GRUNT) {
+                            add_score(w, 100);
+                            spawn_burst(w, e->pos, 1.0f, 0.25f, 0.2f, 10, 12.0f);
+                        } else if (e->kind == ENEMY_ELECTRODE) {
+                            add_score(w, 50);
+                            spawn_burst(w, e->pos, 1.0f, 0.6f, 0.1f, 8, 10.0f);
+                        } else if (e->kind == ENEMY_SPHEROID) {
+                            add_score(w, 1000);
+                            spawn_burst(w, e->pos, 1.0f, 0.2f, 0.9f, 16, 15.0f);
+                        } else {
+                            add_score(w, 150);
+                            spawn_burst(w, e->pos, 1.0f, 0.95f, 0.2f, 12, 13.0f);
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    /* Update humans & player rescues */
+    for (int i = 0; i < MAX_HUMANS; i = i + 1) {
+        if (!w->humans[i].active) continue;
+        Human *h = &w->humans[i];
+        h->timer = h->timer - dt;
+        if (h->timer <= 0.0f) {
+            float ang = rng_range(w, 0.0f, 6.283185f);
+            h->dir = vec3_make(cosf(ang), 0.0f, sinf(ang));
+            h->timer = rng_range(w, 1.5f, 4.0f);
+        }
+        h->pos.x = clamp_arena_x(h->pos.x + h->dir.x * 2.8f * dt, 1.2f);
+        h->pos.z = clamp_arena_z(h->pos.z + h->dir.z * 2.8f * dt, 1.2f);
+
+        if (dist2_xz(h->pos, w->player_pos) < 1.35f * 1.35f) {
+            h->active = 0;
+            w->human_combo = w->human_combo + 1;
+            int bonus = w->human_combo * 1000;
+            if (bonus > 5000) bonus = 5000;
+            add_score(w, bonus);
+            spawn_burst(w, h->pos, 0.35f, 0.85f, 1.0f, 14, 11.0f);
+            printf("[Robotron] Human rescued! +%d pts (Score: %d)\n", bonus, w->score);
+        }
+    }
+
+    /* Update enemies (skip AI movement during wave_grace) */
+    int targets_left = 0;
+    float grunt_speed = 6.2f + (float)w->wave * 0.45f;
+    if (grunt_speed > 13.0f) grunt_speed = 13.0f;
+
+    for (int i = 0; i < MAX_ENEMIES; i = i + 1) {
+        if (!w->enemies[i].active) continue;
+        Enemy *e = &w->enemies[i];
+        if (e->flash > 0.0f) e->flash = e->flash - dt;
+
+        if (e->kind == ENEMY_GRUNT || e->kind == ENEMY_SPHEROID || e->kind == ENEMY_ENFORCER) {
+            targets_left = targets_left + 1;
+        }
+
+        if (w->wave_grace <= 0.0f) {
+            if (e->kind == ENEMY_GRUNT) {
+                Vec3 to_p = vec3_sub(w->player_pos, e->pos);
+                to_p.y = 0.0f;
+                Vec3 dir = vec3_norm(to_p);
+                e->pos.x = clamp_arena_x(e->pos.x + dir.x * grunt_speed * dt, 1.0f);
+                e->pos.z = clamp_arena_z(e->pos.z + dir.z * grunt_speed * dt, 1.0f);
+                e->yaw = atan2f(-dir.x, -dir.z);
+            } else if (e->kind == ENEMY_HULK) {
+                /* Hunt nearest active human, else drift slowly */
+                int best_h = -1;
+                float best_d2 = 999999.0f;
+                for (int h = 0; h < MAX_HUMANS; h = h + 1) {
+                    if (w->humans[h].active) {
+                        float d2 = dist2_xz(e->pos, w->humans[h].pos);
+                        if (d2 < best_d2) {
+                            best_d2 = d2;
+                            best_h = h;
+                        }
+                    }
+                }
+                Vec3 dir;
+                if (best_h >= 0) {
+                    Vec3 to_h = vec3_sub(w->humans[best_h].pos, e->pos);
+                    to_h.y = 0.0f;
+                    dir = vec3_norm(to_h);
+                    if (best_d2 < 1.35f * 1.35f) {
+                        w->humans[best_h].active = 0;
+                        spawn_burst(w, w->humans[best_h].pos, 1.0f, 0.2f, 0.2f, 10, 9.0f);
+                    }
+                } else {
+                    e->timer = e->timer - dt;
+                    if (e->timer <= 0.0f) {
+                        float ang = rng_range(w, 0.0f, 6.283185f);
+                        e->vel = vec3_make(cosf(ang), 0.0f, sinf(ang));
+                        e->timer = rng_range(w, 1.5f, 3.5f);
+                    }
+                    dir = e->vel;
+                }
+                e->pos.x = clamp_arena_x(e->pos.x + dir.x * 4.4f * dt, 1.4f);
+                e->pos.z = clamp_arena_z(e->pos.z + dir.z * 4.4f * dt, 1.4f);
+                e->yaw = atan2f(-dir.x, -dir.z);
+            } else if (e->kind == ENEMY_ELECTRODE) {
+                e->yaw = e->yaw + 1.8f * dt;
+            } else if (e->kind == ENEMY_SPHEROID) {
+                e->yaw = e->yaw + 2.4f * dt;
+                e->pos.x = e->pos.x + e->vel.x * dt;
+                e->pos.z = e->pos.z + e->vel.z * dt;
+                if (e->pos.x < -(48.0f - 2.0f) || e->pos.x > (48.0f - 2.0f)) {
+                    e->vel.x = -e->vel.x;
+                    e->pos.x = clamp_arena_x(e->pos.x, 2.0f);
+                }
+                if (e->pos.z < -(27.0f - 2.0f) || e->pos.z > (27.0f - 2.0f)) {
+                    e->vel.z = -e->vel.z;
+                    e->pos.z = clamp_arena_z(e->pos.z, 2.0f);
+                }
+                e->timer = e->timer - dt;
+                if (e->timer <= 0.0f) {
+                    spawn_enemy(w, ENEMY_ENFORCER, e->pos);
+                    e->timer = rng_range(w, 4.5f, 7.0f);
+                }
+            } else {
+                /* ENEMY_ENFORCER */
+                e->yaw = e->yaw + 3.2f * dt;
+                Vec3 to_p = vec3_sub(w->player_pos, e->pos);
+                to_p.y = 0.0f;
+                float d = vec3_len(to_p);
+                Vec3 dir = (d > 0.01f) ? vec3_scale(to_p, 1.0f / d) : vec3_make(1.0f, 0.0f, 0.0f);
+                /* Approach until mid-range, then strafe */
+                Vec3 strafe = vec3_make(-dir.z, 0.0f, dir.x);
+                Vec3 move = (d > 10.0f) ? dir : vec3_norm(vec3_add(vec3_scale(dir, 0.25f), strafe));
+                e->pos.x = clamp_arena_x(e->pos.x + move.x * 8.2f * dt, 1.2f);
+                e->pos.z = clamp_arena_z(e->pos.z + move.z * 8.2f * dt, 1.2f);
+
+                e->timer = e->timer - dt;
+                if (e->timer <= 0.0f && d < 28.0f) {
+                    spawn_bullet(w, 1, e->pos, dir, 18.0f);
+                    e->timer = rng_range(w, 1.8f, 3.0f);
+                }
+            }
+
+            /* Enemy-Player contact */
+            float touch_r = e->radius + 0.65f;
+            if (dist2_xz(e->pos, w->player_pos) < touch_r * touch_r) {
+                trigger_player_hit(w);
+            }
+        }
+    }
+
+    w->remaining_targets = targets_left;
+    if (targets_left == 0) {
+        add_score(w, 500 * w->wave);
+        world_start_wave(w, w->wave + 1);
+    }
+}

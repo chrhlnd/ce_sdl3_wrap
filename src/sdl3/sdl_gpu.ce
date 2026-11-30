@@ -1,0 +1,816 @@
+#include <SDL3/SDL.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+#include <string.h>
+
+extern type SDL_Window;
+extern type SDL_GPUDevice;
+extern type SDL_GPUCommandBuffer;
+extern type SDL_GPUTexture;
+extern type SDL_GPUBuffer;
+extern type SDL_GPUTransferBuffer;
+extern type SDL_GPUShader;
+extern type SDL_GPUGraphicsPipeline;
+extern type SDL_GPURenderPass;
+extern type SDL_GPUCopyPass;
+extern type SDL_GPUColorTargetInfo;
+extern type SDL_GPUDepthStencilTargetInfo;
+extern type SDL_GPUBufferCreateInfo;
+extern type SDL_GPUTextureCreateInfo;
+extern type SDL_GPUTransferBufferCreateInfo;
+extern type SDL_GPUTransferBufferLocation;
+extern type SDL_GPUBufferRegion;
+extern type SDL_GPUBufferBinding;
+extern type SDL_GPUShaderCreateInfo;
+extern type SDL_GPUGraphicsPipelineCreateInfo;
+extern type SDL_GPUVertexBufferDescription;
+extern type SDL_GPUVertexAttribute;
+extern type SDL_GPUColorTargetDescription;
+extern type SDL_GPUTextureFormat;
+extern type SDL_GPUShaderStage;
+
+extern void *memset(void *p, int v, size_t n);
+extern void *memcpy(void *dst, const void *src, size_t n);
+extern const char *SDL_GetError(void);
+
+extern SDL_Window *SDL_CreateWindow(const char *title, int w, int h, uint64_t flags);
+extern void SDL_DestroyWindow(SDL_Window *window);
+extern bool SDL_GetWindowSizeInPixels(SDL_Window *window, int *w, int *h);
+extern bool SDL_SetWindowRelativeMouseMode(SDL_Window *window, bool enabled);
+extern bool SDL_SetWindowTitle(SDL_Window *window, const char *title);
+
+extern SDL_GPUDevice *SDL_CreateGPUDevice(uint32_t format_flags, bool debug_mode, const char *name);
+extern void SDL_DestroyGPUDevice(SDL_GPUDevice *device);
+extern const char *SDL_GetGPUDeviceDriver(SDL_GPUDevice *device);
+extern bool SDL_ClaimWindowForGPUDevice(SDL_GPUDevice *device, SDL_Window *window);
+extern void SDL_ReleaseWindowFromGPUDevice(SDL_GPUDevice *device, SDL_Window *window);
+extern SDL_GPUTextureFormat SDL_GetGPUSwapchainTextureFormat(SDL_GPUDevice *device, SDL_Window *window);
+
+extern SDL_GPUCommandBuffer *SDL_AcquireGPUCommandBuffer(SDL_GPUDevice *device);
+extern bool SDL_SubmitGPUCommandBuffer(SDL_GPUCommandBuffer *cmdbuf);
+extern bool SDL_CancelGPUCommandBuffer(SDL_GPUCommandBuffer *cmdbuf);
+extern bool SDL_WaitAndAcquireGPUSwapchainTexture(
+    SDL_GPUCommandBuffer *cmdbuf,
+    SDL_Window *window,
+    SDL_GPUTexture **swapchain_texture,
+    uint32_t *swapchain_texture_width,
+    uint32_t *swapchain_texture_height
+);
+
+extern SDL_GPURenderPass *SDL_BeginGPURenderPass(
+    SDL_GPUCommandBuffer *cmdbuf,
+    const SDL_GPUColorTargetInfo *color_target_infos,
+    uint32_t num_color_targets,
+    const SDL_GPUDepthStencilTargetInfo *depth_stencil_target_info
+);
+extern void SDL_EndGPURenderPass(SDL_GPURenderPass *render_pass);
+
+extern void SDL_BindGPUGraphicsPipeline(SDL_GPURenderPass *render_pass, SDL_GPUGraphicsPipeline *graphics_pipeline);
+extern void SDL_BindGPUVertexBuffers(SDL_GPURenderPass *render_pass, uint32_t first_slot, const SDL_GPUBufferBinding *bindings, uint32_t num_bindings);
+extern void SDL_BindGPUIndexBuffer(SDL_GPURenderPass *render_pass, const SDL_GPUBufferBinding *binding, int index_element_size);
+extern void SDL_PushGPUVertexUniformData(SDL_GPUCommandBuffer *cmdbuf, uint32_t slot_index, const void *data, uint32_t length);
+extern void SDL_PushGPUFragmentUniformData(SDL_GPUCommandBuffer *cmdbuf, uint32_t slot_index, const void *data, uint32_t length);
+extern void SDL_DrawGPUIndexedPrimitives(SDL_GPURenderPass *render_pass, uint32_t num_indices, uint32_t num_instances, uint32_t first_index, int32_t vertex_offset, uint32_t first_instance);
+extern void SDL_DrawGPUPrimitives(SDL_GPURenderPass *render_pass, uint32_t num_vertices, uint32_t num_instances, uint32_t first_vertex, uint32_t first_instance);
+
+extern SDL_GPUCopyPass *SDL_BeginGPUCopyPass(SDL_GPUCommandBuffer *cmdbuf);
+extern void SDL_EndGPUCopyPass(SDL_GPUCopyPass *copy_pass);
+
+extern SDL_GPUBuffer *SDL_CreateGPUBuffer(SDL_GPUDevice *device, const SDL_GPUBufferCreateInfo *createinfo);
+extern void SDL_ReleaseGPUBuffer(SDL_GPUDevice *device, SDL_GPUBuffer *buffer);
+
+extern SDL_GPUTexture *SDL_CreateGPUTexture(SDL_GPUDevice *device, const SDL_GPUTextureCreateInfo *createinfo);
+extern void SDL_ReleaseGPUTexture(SDL_GPUDevice *device, SDL_GPUTexture *texture);
+
+extern SDL_GPUShader *SDL_CreateGPUShader(SDL_GPUDevice *device, const SDL_GPUShaderCreateInfo *createinfo);
+extern void SDL_ReleaseGPUShader(SDL_GPUDevice *device, SDL_GPUShader *shader);
+
+extern SDL_GPUGraphicsPipeline *SDL_CreateGPUGraphicsPipeline(SDL_GPUDevice *device, const SDL_GPUGraphicsPipelineCreateInfo *createinfo);
+extern void SDL_ReleaseGPUGraphicsPipeline(SDL_GPUDevice *device, SDL_GPUGraphicsPipeline *pipeline);
+
+extern SDL_GPUTransferBuffer *SDL_CreateGPUTransferBuffer(SDL_GPUDevice *device, const SDL_GPUTransferBufferCreateInfo *createinfo);
+extern void SDL_ReleaseGPUTransferBuffer(SDL_GPUDevice *device, SDL_GPUTransferBuffer *transfer_buffer);
+extern void *SDL_MapGPUTransferBuffer(SDL_GPUDevice *device, SDL_GPUTransferBuffer *transfer_buffer, bool cycle);
+extern void SDL_UnmapGPUTransferBuffer(SDL_GPUDevice *device, SDL_GPUTransferBuffer *transfer_buffer);
+extern void SDL_UploadToGPUBuffer(
+    SDL_GPUCopyPass *copy_pass,
+    const SDL_GPUTransferBufferLocation *source,
+    const SDL_GPUBufferRegion *destination,
+    bool cycle
+);
+
+/* =========================================================================
+ * Linear Window with Compile-Time Typestate: Unclaimed <-> Claimed
+ * ========================================================================= */
+linear struct SdlWindow<Unclaimed, Claimed> {
+    SDL_Window *ptr;
+};
+
+linear choice {
+    Ok    { SdlWindow<Unclaimed> win; };
+    Error { const char *msg; };
+}
+sdl_create_window(const char *title, int w, int h) {
+    SDL_Window *p = SDL_CreateWindow(title, w, h, SDL_WINDOW_RESIZABLE);
+    if (p == NULL) {
+        return Error { .msg = SDL_GetError() };
+    }
+    return Ok { .win = SdlWindow<Unclaimed>{ .ptr = p } };
+}
+
+void sdl_destroy_window(SdlWindow<Unclaimed> win) {
+    SDL_DestroyWindow(win.ptr);
+    forget(win);
+}
+
+linear choice {
+    Ok { SdlWindow<?s> win; int w; int h; };
+}
+sdl_window_pixel_size(SdlWindow<?s> win) {
+    int w = 0;
+    int h = 0;
+    SDL_GetWindowSizeInPixels(win.ptr, &w, &h);
+    return Ok { .win = win, .w = w, .h = h };
+}
+
+SdlWindow<?s> sdl_set_relative_mouse(SdlWindow<?s> win, bool enabled) {
+    SDL_SetWindowRelativeMouseMode(win.ptr, enabled);
+    return win;
+}
+
+SdlWindow<?s> sdl_set_window_title(SdlWindow<?s> win, const char *title) {
+    SDL_SetWindowTitle(win.ptr, title);
+    return win;
+}
+
+/* =========================================================================
+ * GPU Device: Linear Owner + Non-Linear Handle
+ * ========================================================================= */
+linear struct GpuDeviceOwner {
+    SDL_GPUDevice *ptr;
+};
+
+typedef struct GpuDevice {
+    SDL_GPUDevice *ptr;
+} GpuDevice;
+
+linear choice {
+    Ok    { GpuDeviceOwner owner; GpuDevice dev; };
+    Error { const char *msg; };
+}
+gpu_create_device(bool debug_mode) {
+    uint32_t formats = SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL;
+    SDL_GPUDevice *d = SDL_CreateGPUDevice(formats, debug_mode, NULL);
+    if (d == NULL) {
+        return Error { .msg = SDL_GetError() };
+    }
+    return Ok {
+        .owner = GpuDeviceOwner { .ptr = d },
+        .dev   = GpuDevice { .ptr = d }
+    };
+}
+
+void gpu_destroy_device(GpuDeviceOwner owner) {
+    SDL_DestroyGPUDevice(owner.ptr);
+    forget(owner);
+}
+
+const char *gpu_device_driver(GpuDevice dev) {
+    const char *name = SDL_GetGPUDeviceDriver(dev.ptr);
+    return name ? name : "unknown";
+}
+
+linear choice {
+    Ok    { SdlWindow<Claimed>   win; };
+    Error { SdlWindow<Unclaimed> win; const char *msg; };
+}
+gpu_claim_window(GpuDevice dev, SdlWindow<Unclaimed> win) {
+    if (!SDL_ClaimWindowForGPUDevice(dev.ptr, win.ptr)) {
+        return Error { .win = win, .msg = SDL_GetError() };
+    }
+    return Ok { .win = transition(win, SdlWindow<Claimed>) };
+}
+
+SdlWindow<Unclaimed> gpu_release_window(GpuDevice dev, SdlWindow<Claimed> win) {
+    SDL_ReleaseWindowFromGPUDevice(dev.ptr, win.ptr);
+    return transition(win, SdlWindow<Unclaimed>);
+}
+
+linear choice {
+    Ok { SdlWindow<Claimed> win; SDL_GPUTextureFormat fmt; };
+}
+gpu_swapchain_format(GpuDevice dev, SdlWindow<Claimed> win) {
+    SDL_GPUTextureFormat fmt = SDL_GetGPUSwapchainTextureFormat(dev.ptr, win.ptr);
+    return Ok { .win = win, .fmt = fmt };
+}
+
+/* =========================================================================
+ * Owner / View Split for Shared GPU Resources
+ *   - Linear owners guarantee release at shutdown.
+ *   - Non-linear *Ref views can be bound/drawn many times per frame.
+ * ========================================================================= */
+linear struct GpuBuffer {
+    SDL_GPUBuffer *ptr;
+    uint32_t size;
+};
+
+typedef struct GpuBufferRef {
+    SDL_GPUBuffer *ptr;
+    uint32_t size;
+} GpuBufferRef;
+
+linear struct GpuTexture {
+    SDL_GPUTexture *ptr;
+    uint32_t w;
+    uint32_t h;
+};
+
+typedef struct GpuTextureRef {
+    SDL_GPUTexture *ptr;
+    uint32_t w;
+    uint32_t h;
+} GpuTextureRef;
+
+linear struct GpuShader {
+    SDL_GPUShader *ptr;
+};
+
+linear struct GpuPipeline {
+    SDL_GPUGraphicsPipeline *ptr;
+};
+
+typedef struct GpuPipelineRef {
+    SDL_GPUGraphicsPipeline *ptr;
+} GpuPipelineRef;
+
+linear struct GpuTransferBuf<Unmapped, Mapped> {
+    SDL_GPUTransferBuffer *ptr;
+    uint32_t size;
+};
+
+/* =========================================================================
+ * Command Buffer, Swapchain & Passes (Pure Consume-and-Return Typestate)
+ * ========================================================================= */
+linear struct GpuCmdBuf {
+    SDL_GPUCommandBuffer *ptr;
+};
+
+typedef struct GpuSwapchainTex {
+    SDL_GPUTexture *ptr;
+    uint32_t w;
+    uint32_t h;
+} GpuSwapchainTex;
+
+linear struct GpuRenderPass {
+    SDL_GPUCommandBuffer *cb_ptr;
+    SDL_GPURenderPass *rp_ptr;
+};
+
+linear struct GpuCopyPass {
+    SDL_GPUCommandBuffer *cb_ptr;
+    SDL_GPUCopyPass *cp_ptr;
+};
+
+linear choice {
+    Ok    { GpuCmdBuf cb; };
+    Error { const char *msg; };
+}
+gpu_acquire_cmd_buf(GpuDevice dev) {
+    SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(dev.ptr);
+    if (cb == NULL) {
+        return Error { .msg = SDL_GetError() };
+    }
+    return Ok { .cb = GpuCmdBuf { .ptr = cb } };
+}
+
+choice {
+    Ok    {};
+    Error { const char *msg; };
+}
+gpu_submit_cmd_buf(GpuCmdBuf cb) {
+    bool ok = SDL_SubmitGPUCommandBuffer(cb.ptr);
+    forget(cb);
+    if (!ok) {
+        return Error { .msg = SDL_GetError() };
+    }
+    return Ok {};
+}
+
+void gpu_cancel_cmd_buf(GpuCmdBuf cb) {
+    SDL_CancelGPUCommandBuffer(cb.ptr);
+    forget(cb);
+}
+
+linear choice {
+    Acquired  { GpuCmdBuf cb; SdlWindow<Claimed> win; GpuSwapchainTex tex; };
+    Minimized { GpuCmdBuf cb; SdlWindow<Claimed> win; };
+    Error     { GpuCmdBuf cb; SdlWindow<Claimed> win; const char *msg; };
+}
+gpu_acquire_swapchain(GpuCmdBuf cb, SdlWindow<Claimed> win) {
+    SDL_GPUTexture *tex = NULL;
+    uint32_t w = 0;
+    uint32_t h = 0;
+    if (!SDL_WaitAndAcquireGPUSwapchainTexture(cb.ptr, win.ptr, &tex, &w, &h)) {
+        return Error { .cb = cb, .win = win, .msg = SDL_GetError() };
+    }
+    if (tex == NULL) {
+        return Minimized { .cb = cb, .win = win };
+    }
+    return Acquired {
+        .cb  = cb,
+        .win = win,
+        .tex = GpuSwapchainTex { .ptr = tex, .w = w, .h = h }
+    };
+}
+
+linear choice {
+    Ok    { GpuRenderPass rp; };
+    Error { GpuCmdBuf cb; const char *msg; };
+}
+gpu_begin_render_pass_3d(
+    GpuCmdBuf cb,
+    GpuSwapchainTex tex,
+    GpuTextureRef depth,
+    float r, float g, float b, float a
+) {
+    SDL_GPUColorTargetInfo color;
+    memset(&color, 0, sizeof(SDL_GPUColorTargetInfo));
+    color.texture = tex.ptr;
+    color.clear_color.r = r;
+    color.clear_color.g = g;
+    color.clear_color.b = b;
+    color.clear_color.a = a;
+    color.load_op = SDL_GPU_LOADOP_CLEAR;
+    color.store_op = SDL_GPU_STOREOP_STORE;
+
+    SDL_GPUDepthStencilTargetInfo ds;
+    memset(&ds, 0, sizeof(SDL_GPUDepthStencilTargetInfo));
+    ds.texture = depth.ptr;
+    ds.clear_depth = 1.0f;
+    ds.load_op = SDL_GPU_LOADOP_CLEAR;
+    ds.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    ds.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    ds.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+
+    SDL_GPURenderPass *rp = SDL_BeginGPURenderPass(cb.ptr, &color, 1, &ds);
+    if (rp == NULL) {
+        return Error { .cb = cb, .msg = SDL_GetError() };
+    }
+    SDL_GPUCommandBuffer *cb_ptr = cb.ptr;
+    forget(cb);
+    return Ok { .rp = GpuRenderPass { .cb_ptr = cb_ptr, .rp_ptr = rp } };
+}
+
+GpuCmdBuf gpu_end_render_pass(GpuRenderPass rp) {
+    SDL_GPUCommandBuffer *cb_ptr = rp.cb_ptr;
+    SDL_EndGPURenderPass(rp.rp_ptr);
+    forget(rp);
+    return GpuCmdBuf { .ptr = cb_ptr };
+}
+
+/* =========================================================================
+ * Render Pass Draw Commands (Pure Consume-and-Return on GpuRenderPass)
+ * ========================================================================= */
+GpuRenderPass gpu_rp_bind_pipeline(GpuRenderPass rp, GpuPipelineRef pipe) {
+    SDL_BindGPUGraphicsPipeline(rp.rp_ptr, pipe.ptr);
+    return rp;
+}
+
+GpuRenderPass gpu_rp_bind_vertex_buffer(GpuRenderPass rp, uint32_t slot, GpuBufferRef buf, uint32_t offset) {
+    SDL_GPUBufferBinding bind;
+    bind.buffer = buf.ptr;
+    bind.offset = offset;
+    SDL_BindGPUVertexBuffers(rp.rp_ptr, slot, &bind, 1);
+    return rp;
+}
+
+GpuRenderPass gpu_rp_bind_index_buffer_u16(GpuRenderPass rp, GpuBufferRef buf, uint32_t offset) {
+    SDL_GPUBufferBinding bind;
+    bind.buffer = buf.ptr;
+    bind.offset = offset;
+    SDL_BindGPUIndexBuffer(rp.rp_ptr, &bind, SDL_GPU_INDEXELEMENTSIZE_16BIT);
+    return rp;
+}
+
+GpuRenderPass gpu_rp_push_vertex_uniform(GpuRenderPass rp, uint32_t slot, const []uint8_t data) {
+    SDL_PushGPUVertexUniformData(rp.cb_ptr, slot, data.ptr, (uint32_t)data.len);
+    return rp;
+}
+
+GpuRenderPass gpu_rp_draw_indexed(GpuRenderPass rp, uint32_t index_count) {
+    SDL_DrawGPUIndexedPrimitives(rp.rp_ptr, index_count, 1, 0, 0, 0);
+    return rp;
+}
+
+GpuRenderPass gpu_rp_draw_primitives(GpuRenderPass rp, uint32_t vertex_count) {
+    SDL_DrawGPUPrimitives(rp.rp_ptr, vertex_count, 1, 0, 0);
+    return rp;
+}
+
+/* =========================================================================
+ * Buffers, Depth Textures, Shaders & Pipelines
+ * ========================================================================= */
+linear choice {
+    Ok    { GpuBuffer owner; GpuBufferRef ref; };
+    Error { const char *msg; };
+}
+gpu_create_vertex_buffer(GpuDevice dev, uint32_t size) {
+    SDL_GPUBufferCreateInfo info;
+    memset(&info, 0, sizeof(SDL_GPUBufferCreateInfo));
+    info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+    info.size = size;
+    SDL_GPUBuffer *b = SDL_CreateGPUBuffer(dev.ptr, &info);
+    if (b == NULL) {
+        return Error { .msg = SDL_GetError() };
+    }
+    return Ok {
+        .owner = GpuBuffer    { .ptr = b, .size = size },
+        .ref   = GpuBufferRef { .ptr = b, .size = size }
+    };
+}
+
+linear choice {
+    Ok    { GpuBuffer owner; GpuBufferRef ref; };
+    Error { const char *msg; };
+}
+gpu_create_index_buffer(GpuDevice dev, uint32_t size) {
+    SDL_GPUBufferCreateInfo info;
+    memset(&info, 0, sizeof(SDL_GPUBufferCreateInfo));
+    info.usage = SDL_GPU_BUFFERUSAGE_INDEX;
+    info.size = size;
+    SDL_GPUBuffer *b = SDL_CreateGPUBuffer(dev.ptr, &info);
+    if (b == NULL) {
+        return Error { .msg = SDL_GetError() };
+    }
+    return Ok {
+        .owner = GpuBuffer    { .ptr = b, .size = size },
+        .ref   = GpuBufferRef { .ptr = b, .size = size }
+    };
+}
+
+void gpu_release_buffer(GpuDevice dev, GpuBuffer buf) {
+    SDL_ReleaseGPUBuffer(dev.ptr, buf.ptr);
+    forget(buf);
+}
+
+linear choice {
+    Ok    { GpuTexture owner; GpuTextureRef ref; };
+    Error { const char *msg; };
+}
+gpu_create_depth_texture(GpuDevice dev, uint32_t w, uint32_t h) {
+    SDL_GPUTextureCreateInfo info;
+    memset(&info, 0, sizeof(SDL_GPUTextureCreateInfo));
+    info.type = SDL_GPU_TEXTURETYPE_2D;
+    info.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+    info.usage = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+    info.width = w;
+    info.height = h;
+    info.layer_count_or_depth = 1;
+    info.num_levels = 1;
+    SDL_GPUTexture *t = SDL_CreateGPUTexture(dev.ptr, &info);
+    if (t == NULL) {
+        return Error { .msg = SDL_GetError() };
+    }
+    return Ok {
+        .owner = GpuTexture    { .ptr = t, .w = w, .h = h },
+        .ref   = GpuTextureRef { .ptr = t, .w = w, .h = h }
+    };
+}
+
+void gpu_release_texture(GpuDevice dev, GpuTexture tex) {
+    SDL_ReleaseGPUTexture(dev.ptr, tex.ptr);
+    forget(tex);
+}
+
+linear choice {
+    Ok    { GpuShader shader; };
+    Error { const char *msg; };
+}
+gpu_create_shader_dxil(GpuDevice dev, const []uint8_t code, int is_fragment, uint32_t num_uniform_buffers) {
+    SDL_GPUShaderCreateInfo info;
+    memset(&info, 0, sizeof(SDL_GPUShaderCreateInfo));
+    info.code = code.ptr;
+    info.code_size = code.len;
+    info.entrypoint = "main";
+    info.format = SDL_GPU_SHADERFORMAT_DXIL;
+    info.stage = is_fragment ? SDL_GPU_SHADERSTAGE_FRAGMENT : SDL_GPU_SHADERSTAGE_VERTEX;
+    info.num_uniform_buffers = num_uniform_buffers;
+    SDL_GPUShader *s = SDL_CreateGPUShader(dev.ptr, &info);
+    if (s == NULL) {
+        return Error { .msg = SDL_GetError() };
+    }
+    return Ok { .shader = GpuShader { .ptr = s } };
+}
+
+void gpu_release_shader(GpuDevice dev, GpuShader s) {
+    SDL_ReleaseGPUShader(dev.ptr, s.ptr);
+    forget(s);
+}
+
+/* 3D Lit Mesh Pipeline: Vertex = { float3 pos; float3 normal; float4 color; } (40 bytes) */
+linear choice {
+    Ok    { GpuPipeline owner; GpuPipelineRef ref; };
+    Error { const char *msg; };
+}
+gpu_create_pipeline_3d(
+    GpuDevice dev,
+    SDL_GPUTextureFormat color_fmt,
+    const []uint8_t vs_dxil,
+    const []uint8_t fs_dxil
+) {
+    gpu_create_shader_dxil.Result vsr = gpu_create_shader_dxil(dev, vs_dxil, 0, 2);
+    switch (vsr) {
+        case Error(msg):
+            return Error { .msg = msg };
+        case Ok(vs): {
+            defer gpu_release_shader(dev, vs);
+
+            gpu_create_shader_dxil.Result fsr = gpu_create_shader_dxil(dev, fs_dxil, 1, 0);
+            switch (fsr) {
+                case Error(msg):
+                    return Error { .msg = msg };
+                case Ok(fs): {
+                    defer gpu_release_shader(dev, fs);
+
+                    SDL_GPUVertexBufferDescription vb_desc;
+                    memset(&vb_desc, 0, sizeof(SDL_GPUVertexBufferDescription));
+                    vb_desc.slot = 0;
+                    vb_desc.pitch = 40;
+                    vb_desc.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+
+                    SDL_GPUVertexAttribute attrs[3];
+                    memset(attrs, 0, sizeof(attrs));
+                    attrs[0].location = 0;
+                    attrs[0].buffer_slot = 0;
+                    attrs[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
+                    attrs[0].offset = 0;
+
+                    attrs[1].location = 1;
+                    attrs[1].buffer_slot = 0;
+                    attrs[1].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3;
+                    attrs[1].offset = 12;
+
+                    attrs[2].location = 2;
+                    attrs[2].buffer_slot = 0;
+                    attrs[2].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
+                    attrs[2].offset = 24;
+
+                    SDL_GPUColorTargetDescription color_desc;
+                    memset(&color_desc, 0, sizeof(SDL_GPUColorTargetDescription));
+                    color_desc.format = color_fmt;
+
+                    SDL_GPUGraphicsPipelineCreateInfo info;
+                    memset(&info, 0, sizeof(SDL_GPUGraphicsPipelineCreateInfo));
+                    info.vertex_shader = vs.ptr;
+                    info.fragment_shader = fs.ptr;
+                    info.vertex_input_state.vertex_buffer_descriptions = &vb_desc;
+                    info.vertex_input_state.num_vertex_buffers = 1;
+                    info.vertex_input_state.vertex_attributes = attrs;
+                    info.vertex_input_state.num_vertex_attributes = 3;
+                    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+                    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+                    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
+                    info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+                    info.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_LESS;
+                    info.depth_stencil_state.enable_depth_test = true;
+                    info.depth_stencil_state.enable_depth_write = true;
+                    info.target_info.color_target_descriptions = &color_desc;
+                    info.target_info.num_color_targets = 1;
+                    info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+                    info.target_info.has_depth_stencil_target = true;
+
+                    SDL_GPUGraphicsPipeline *p = SDL_CreateGPUGraphicsPipeline(dev.ptr, &info);
+                    if (p == NULL) {
+                        return Error { .msg = SDL_GetError() };
+                    }
+                    return Ok {
+                        .owner = GpuPipeline    { .ptr = p },
+                        .ref   = GpuPipelineRef { .ptr = p }
+                    };
+                }
+            }
+        }
+    }
+}
+
+/* 2D Alpha-Blended Overlay Pipeline: Vertex = { float2 pos; float4 color; } (24 bytes) */
+linear choice {
+    Ok    { GpuPipeline owner; GpuPipelineRef ref; };
+    Error { const char *msg; };
+}
+gpu_create_pipeline_2d(
+    GpuDevice dev,
+    SDL_GPUTextureFormat color_fmt,
+    const []uint8_t vs_dxil,
+    const []uint8_t fs_dxil
+) {
+    gpu_create_shader_dxil.Result vsr = gpu_create_shader_dxil(dev, vs_dxil, 0, 1);
+    switch (vsr) {
+        case Error(msg):
+            return Error { .msg = msg };
+        case Ok(vs): {
+            defer gpu_release_shader(dev, vs);
+
+            gpu_create_shader_dxil.Result fsr = gpu_create_shader_dxil(dev, fs_dxil, 1, 0);
+            switch (fsr) {
+                case Error(msg):
+                    return Error { .msg = msg };
+                case Ok(fs): {
+                    defer gpu_release_shader(dev, fs);
+
+                    SDL_GPUVertexBufferDescription vb_desc;
+                    memset(&vb_desc, 0, sizeof(SDL_GPUVertexBufferDescription));
+                    vb_desc.slot = 0;
+                    vb_desc.pitch = 24;
+                    vb_desc.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+
+                    SDL_GPUVertexAttribute attrs[2];
+                    memset(attrs, 0, sizeof(attrs));
+                    attrs[0].location = 0;
+                    attrs[0].buffer_slot = 0;
+                    attrs[0].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2;
+                    attrs[0].offset = 0;
+
+                    attrs[1].location = 1;
+                    attrs[1].buffer_slot = 0;
+                    attrs[1].format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4;
+                    attrs[1].offset = 8;
+
+                    SDL_GPUColorTargetDescription color_desc;
+                    memset(&color_desc, 0, sizeof(SDL_GPUColorTargetDescription));
+                    color_desc.format = color_fmt;
+                    color_desc.blend_state.enable_blend = true;
+                    color_desc.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+                    color_desc.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+                    color_desc.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+                    color_desc.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+                    color_desc.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+                    color_desc.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+
+                    SDL_GPUGraphicsPipelineCreateInfo info;
+                    memset(&info, 0, sizeof(SDL_GPUGraphicsPipelineCreateInfo));
+                    info.vertex_shader = vs.ptr;
+                    info.fragment_shader = fs.ptr;
+                    info.vertex_input_state.vertex_buffer_descriptions = &vb_desc;
+                    info.vertex_input_state.num_vertex_buffers = 1;
+                    info.vertex_input_state.vertex_attributes = attrs;
+                    info.vertex_input_state.num_vertex_attributes = 2;
+                    info.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+                    info.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+                    info.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+                    info.depth_stencil_state.enable_depth_test = false;
+                    info.depth_stencil_state.enable_depth_write = false;
+                    info.target_info.color_target_descriptions = &color_desc;
+                    info.target_info.num_color_targets = 1;
+                    info.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+                    info.target_info.has_depth_stencil_target = true;
+
+                    SDL_GPUGraphicsPipeline *p = SDL_CreateGPUGraphicsPipeline(dev.ptr, &info);
+                    if (p == NULL) {
+                        return Error { .msg = SDL_GetError() };
+                    }
+                    return Ok {
+                        .owner = GpuPipeline    { .ptr = p },
+                        .ref   = GpuPipelineRef { .ptr = p }
+                    };
+                }
+            }
+        }
+    }
+}
+
+void gpu_release_pipeline(GpuDevice dev, GpuPipeline pipe) {
+    SDL_ReleaseGPUGraphicsPipeline(dev.ptr, pipe.ptr);
+    forget(pipe);
+}
+
+/* =========================================================================
+ * Transfer Buffers (Unmapped <-> Mapped) & Copy Pass Upload Helper
+ * ========================================================================= */
+linear choice {
+    Ok    { GpuTransferBuf<Unmapped> tb; };
+    Error { const char *msg; };
+}
+gpu_create_upload_transfer_buf(GpuDevice dev, uint32_t size) {
+    SDL_GPUTransferBufferCreateInfo info;
+    memset(&info, 0, sizeof(SDL_GPUTransferBufferCreateInfo));
+    info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    info.size = size;
+    SDL_GPUTransferBuffer *tb = SDL_CreateGPUTransferBuffer(dev.ptr, &info);
+    if (tb == NULL) {
+        return Error { .msg = SDL_GetError() };
+    }
+    return Ok { .tb = GpuTransferBuf<Unmapped>{ .ptr = tb, .size = size } };
+}
+
+void gpu_release_transfer_buf(GpuDevice dev, GpuTransferBuf<Unmapped> tb) {
+    SDL_ReleaseGPUTransferBuffer(dev.ptr, tb.ptr);
+    forget(tb);
+}
+
+linear choice {
+    Ok    { GpuTransferBuf<Mapped>   tb; []uint8_t bytes; };
+    Error { GpuTransferBuf<Unmapped> tb; const char *msg; };
+}
+gpu_map_transfer_buf(GpuDevice dev, GpuTransferBuf<Unmapped> tb, bool cycle) {
+    void *p = SDL_MapGPUTransferBuffer(dev.ptr, tb.ptr, cycle);
+    if (p == NULL) {
+        return Error { .tb = tb, .msg = SDL_GetError() };
+    }
+    uint32_t sz = tb.size;
+    return Ok {
+        .tb = transition(tb, GpuTransferBuf<Mapped>),
+        .bytes = span_from((uint8_t *)p, (size_t)sz)
+    };
+}
+
+GpuTransferBuf<Unmapped> gpu_unmap_transfer_buf(GpuDevice dev, GpuTransferBuf<Mapped> tb) {
+    SDL_UnmapGPUTransferBuffer(dev.ptr, tb.ptr);
+    return transition(tb, GpuTransferBuf<Unmapped>);
+}
+
+linear choice {
+    Ok    { GpuCopyPass cp; };
+    Error { GpuCmdBuf cb; const char *msg; };
+}
+gpu_begin_copy_pass(GpuCmdBuf cb) {
+    SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cb.ptr);
+    if (cp == NULL) {
+        return Error { .cb = cb, .msg = SDL_GetError() };
+    }
+    SDL_GPUCommandBuffer *cb_ptr = cb.ptr;
+    forget(cb);
+    return Ok { .cp = GpuCopyPass { .cb_ptr = cb_ptr, .cp_ptr = cp } };
+}
+
+GpuCmdBuf gpu_end_copy_pass(GpuCopyPass cp) {
+    SDL_GPUCommandBuffer *cb_ptr = cp.cb_ptr;
+    SDL_EndGPUCopyPass(cp.cp_ptr);
+    forget(cp);
+    return GpuCmdBuf { .ptr = cb_ptr };
+}
+
+/* One-shot safe upload helper: exercises TransferBuf<Unmapped <-> Mapped> + CopyPass */
+choice {
+    Ok    {};
+    Error { const char *msg; };
+}
+gpu_upload_buffer_bytes(GpuDevice dev, GpuBufferRef dst, const []uint8_t data) {
+    if (data.len == 0) {
+        return Ok {};
+    }
+    uint32_t sz = (uint32_t)data.len;
+    gpu_create_upload_transfer_buf.Result tbr = gpu_create_upload_transfer_buf(dev, sz);
+    switch (tbr) {
+        case Error(msg):
+            return Error { .msg = msg };
+        case Ok(tb): {
+            gpu_map_transfer_buf.Result mr = gpu_map_transfer_buf(dev, tb, false);
+            switch (mr) {
+                case Error(tb_back, msg):
+                    gpu_release_transfer_buf(dev, tb_back);
+                    return Error { .msg = msg };
+                case Ok(tb_mapped, mapped_bytes): {
+                    memcpy(mapped_bytes.ptr, data.ptr, data.len);
+                    GpuTransferBuf<Unmapped> tb_unmapped = gpu_unmap_transfer_buf(dev, tb_mapped);
+                    defer gpu_release_transfer_buf(dev, tb_unmapped);
+
+                    gpu_acquire_cmd_buf.Result cbr = gpu_acquire_cmd_buf(dev);
+                    switch (cbr) {
+                        case Error(msg):
+                            return Error { .msg = msg };
+                        case Ok(cb): {
+                            gpu_begin_copy_pass.Result cpr = gpu_begin_copy_pass(cb);
+                            switch (cpr) {
+                                case Error(cb2, msg):
+                                    gpu_cancel_cmd_buf(cb2);
+                                    return Error { .msg = msg };
+                                case Ok(cp): {
+                                    SDL_GPUTransferBufferLocation src_loc;
+                                    src_loc.transfer_buffer = tb_unmapped.ptr;
+                                    src_loc.offset = 0;
+
+                                    SDL_GPUBufferRegion dst_reg;
+                                    dst_reg.buffer = dst.ptr;
+                                    dst_reg.offset = 0;
+                                    dst_reg.size = sz;
+
+                                    SDL_UploadToGPUBuffer(cp.cp_ptr, &src_loc, &dst_reg, false);
+                                    GpuCmdBuf cb2 = gpu_end_copy_pass(cp);
+                                    gpu_submit_cmd_buf.Result sr = gpu_submit_cmd_buf(cb2);
+                                    switch (sr) {
+                                        case Error(msg):
+                                            return Error { .msg = msg };
+                                        case Ok:
+                                            return Ok {};
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

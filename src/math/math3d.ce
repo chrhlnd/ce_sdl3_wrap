@@ -1,0 +1,220 @@
+#include <math.h>
+#include <stdint.h>
+
+extern float sqrtf(float x);
+extern float sinf(float x);
+extern float cosf(float x);
+extern float tanf(float x);
+
+typedef struct Vec2 {
+    float x;
+    float y;
+} Vec2;
+
+typedef struct Vec3 {
+    float x;
+    float y;
+    float z;
+} Vec3;
+
+typedef struct Vec4 {
+    float x;
+    float y;
+    float z;
+    float w;
+} Vec4;
+
+/* Column-major 4x4 matrix: element (row r, col c) is at m[c * 4 + r] */
+typedef struct Mat4 {
+    float m[16];
+} Mat4;
+
+Vec3 vec3_make(float x, float y, float z) {
+    Vec3 v;
+    v.x = x;
+    v.y = y;
+    v.z = z;
+    return v;
+}
+
+Vec3 vec3_add(Vec3 a, Vec3 b) {
+    return vec3_make(a.x + b.x, a.y + b.y, a.z + b.z);
+}
+
+Vec3 vec3_sub(Vec3 a, Vec3 b) {
+    return vec3_make(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+Vec3 vec3_scale(Vec3 a, float s) {
+    return vec3_make(a.x * s, a.y * s, a.z * s);
+}
+
+float vec3_dot(Vec3 a, Vec3 b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+Vec3 vec3_cross(Vec3 a, Vec3 b) {
+    return vec3_make(
+        a.y * b.z - a.z * b.y,
+        a.z * b.x - a.x * b.z,
+        a.x * b.y - a.y * b.x
+    );
+}
+
+float vec3_len(Vec3 a) {
+    return sqrtf(vec3_dot(a, a));
+}
+
+Vec3 vec3_norm(Vec3 a) {
+    float l = vec3_len(a);
+    if (l < 0.00001f) {
+        return vec3_make(0.0f, 1.0f, 0.0f);
+    }
+    return vec3_scale(a, 1.0f / l);
+}
+
+Mat4 mat4_identity(void) {
+    Mat4 r;
+    for (int i = 0; i < 16; i = i + 1) r.m[i] = 0.0f;
+    r.m[0] = 1.0f;
+    r.m[5] = 1.0f;
+    r.m[10] = 1.0f;
+    r.m[15] = 1.0f;
+    return r;
+}
+
+Mat4 mat4_mul(Mat4 a, Mat4 b) {
+    Mat4 r;
+    for (int col = 0; col < 4; col = col + 1) {
+        for (int row = 0; row < 4; row = row + 1) {
+            r.m[col * 4 + row] =
+                a.m[0 * 4 + row] * b.m[col * 4 + 0] +
+                a.m[1 * 4 + row] * b.m[col * 4 + 1] +
+                a.m[2 * 4 + row] * b.m[col * 4 + 2] +
+                a.m[3 * 4 + row] * b.m[col * 4 + 3];
+        }
+    }
+    return r;
+}
+
+Mat4 mat4_translate(float x, float y, float z) {
+    Mat4 r = mat4_identity();
+    r.m[12] = x;
+    r.m[13] = y;
+    r.m[14] = z;
+    return r;
+}
+
+Mat4 mat4_scale(float x, float y, float z) {
+    Mat4 r = mat4_identity();
+    r.m[0] = x;
+    r.m[5] = y;
+    r.m[10] = z;
+    return r;
+}
+
+Mat4 mat4_rotate_y(float rad) {
+    Mat4 r = mat4_identity();
+    float c = cosf(rad);
+    float s = sinf(rad);
+    r.m[0] = c;
+    r.m[2] = -s;
+    r.m[8] = s;
+    r.m[10] = c;
+    return r;
+}
+
+Mat4 mat4_trs(Vec3 pos, float yaw_rad, Vec3 scl) {
+    Mat4 t = mat4_translate(pos.x, pos.y, pos.z);
+    Mat4 rot = mat4_rotate_y(yaw_rad);
+    Mat4 s = mat4_scale(scl.x, scl.y, scl.z);
+    return mat4_mul(mat4_mul(t, rot), s);
+}
+
+/* Right-handed perspective projection with depth in [0, 1] (D3D12 / Vulkan) */
+Mat4 mat4_perspective_zo(float fovy_rad, float aspect, float znear, float zfar) {
+    Mat4 r;
+    for (int i = 0; i < 16; i = i + 1) r.m[i] = 0.0f;
+    float f = 1.0f / tanf(fovy_rad * 0.5f);
+    r.m[0] = f / aspect;
+    r.m[5] = f;
+    r.m[10] = zfar / (znear - zfar);
+    r.m[11] = -1.0f;
+    r.m[14] = (zfar * znear) / (znear - zfar);
+    return r;
+}
+
+/* Right-handed look-at view matrix */
+Mat4 mat4_look_at(Vec3 eye, Vec3 target, Vec3 up) {
+    Vec3 f = vec3_norm(vec3_sub(target, eye));
+    Vec3 s = vec3_norm(vec3_cross(f, up));
+    Vec3 u = vec3_cross(s, f);
+
+    Mat4 r = mat4_identity();
+    r.m[0] = s.x;   r.m[4] = s.y;   r.m[8]  = s.z;   r.m[12] = -vec3_dot(s, eye);
+    r.m[1] = u.x;   r.m[5] = u.y;   r.m[9]  = u.z;   r.m[13] = -vec3_dot(u, eye);
+    r.m[2] = -f.x;  r.m[6] = -f.y;  r.m[10] = -f.z;  r.m[14] =  vec3_dot(f, eye);
+    r.m[3] = 0.0f;  r.m[7] = 0.0f;  r.m[11] = 0.0f;  r.m[15] = 1.0f;
+    return r;
+}
+
+/* General 4x4 matrix inverse (for 3/4 view mouse ray-plane picking) */
+int mat4_inverse(Mat4 m_in, Mat4 *out) {
+    float *m = m_in.m;
+    float inv[16];
+
+    inv[0] = m[5]*m[10]*m[15] - m[5]*m[11]*m[14] - m[9]*m[6]*m[15] +
+             m[9]*m[7]*m[14]  + m[13]*m[6]*m[11] - m[13]*m[7]*m[10];
+    inv[4] = -m[4]*m[10]*m[15] + m[4]*m[11]*m[14] + m[8]*m[6]*m[15] -
+             m[8]*m[7]*m[14]  - m[12]*m[6]*m[11] + m[12]*m[7]*m[10];
+    inv[8] = m[4]*m[9]*m[15]  - m[4]*m[11]*m[13] - m[8]*m[5]*m[15] +
+             m[8]*m[7]*m[13]  + m[12]*m[5]*m[11] - m[12]*m[7]*m[9];
+    inv[12] = -m[4]*m[9]*m[14] + m[4]*m[10]*m[13] + m[8]*m[5]*m[14] -
+              m[8]*m[6]*m[13]  - m[12]*m[5]*m[10] + m[12]*m[6]*m[9];
+
+    inv[1] = -m[1]*m[10]*m[15] + m[1]*m[11]*m[14] + m[9]*m[2]*m[15] -
+             m[9]*m[3]*m[14]  - m[13]*m[2]*m[11] + m[13]*m[3]*m[10];
+    inv[5] = m[0]*m[10]*m[15] - m[0]*m[11]*m[14] - m[8]*m[2]*m[15] +
+             m[8]*m[3]*m[14]  + m[12]*m[2]*m[11] - m[12]*m[3]*m[10];
+    inv[9] = -m[0]*m[9]*m[15] + m[0]*m[11]*m[13] + m[8]*m[1]*m[15] -
+             m[8]*m[3]*m[13]  - m[12]*m[1]*m[11] + m[12]*m[3]*m[9];
+    inv[13] = m[0]*m[9]*m[14] - m[0]*m[10]*m[13] - m[8]*m[1]*m[14] +
+              m[8]*m[2]*m[13] + m[12]*m[1]*m[10] - m[12]*m[2]*m[9];
+
+    inv[2] = m[1]*m[6]*m[15]  - m[1]*m[7]*m[14]  - m[5]*m[2]*m[15] +
+             m[5]*m[3]*m[14]  + m[13]*m[2]*m[7]  - m[13]*m[3]*m[6];
+    inv[6] = -m[0]*m[6]*m[15] + m[0]*m[7]*m[14]  + m[4]*m[2]*m[15] -
+             m[4]*m[3]*m[14]  - m[12]*m[2]*m[7]  + m[12]*m[3]*m[6];
+    inv[10] = m[0]*m[5]*m[15] - m[0]*m[7]*m[13]  - m[4]*m[1]*m[15] +
+              m[4]*m[3]*m[13] + m[12]*m[1]*m[7]  - m[12]*m[3]*m[5];
+    inv[14] = -m[0]*m[5]*m[14] + m[0]*m[6]*m[13] + m[4]*m[1]*m[14] -
+              m[4]*m[2]*m[13]  - m[12]*m[1]*m[6] + m[12]*m[2]*m[5];
+
+    inv[3] = -m[1]*m[6]*m[11] + m[1]*m[7]*m[10]  + m[5]*m[2]*m[11] -
+             m[5]*m[3]*m[10]  - m[9]*m[2]*m[7]   + m[9]*m[3]*m[6];
+    inv[7] = m[0]*m[6]*m[11]  - m[0]*m[7]*m[10]  - m[4]*m[2]*m[11] +
+             m[4]*m[3]*m[10]  + m[8]*m[2]*m[7]   - m[8]*m[3]*m[6];
+    inv[11] = -m[0]*m[5]*m[11] + m[0]*m[7]*m[9]  + m[4]*m[1]*m[11] -
+              m[4]*m[3]*m[9]   - m[8]*m[1]*m[7]  + m[8]*m[3]*m[5];
+    inv[15] = m[0]*m[5]*m[10] - m[0]*m[6]*m[9]   - m[4]*m[1]*m[10] +
+              m[4]*m[2]*m[9]  + m[8]*m[1]*m[6]   - m[8]*m[2]*m[5];
+
+    float det = m[0]*inv[0] + m[1]*inv[4] + m[2]*inv[8] + m[3]*inv[12];
+    if (det > -0.000001f && det < 0.000001f) {
+        return 0;
+    }
+    float inv_det = 1.0f / det;
+    for (int i = 0; i < 16; i = i + 1) {
+        out->m[i] = inv[i] * inv_det;
+    }
+    return 1;
+}
+
+Vec4 mat4_mul_vec4(Mat4 a, Vec4 v) {
+    Vec4 r;
+    r.x = a.m[0]*v.x + a.m[4]*v.y + a.m[8]*v.z  + a.m[12]*v.w;
+    r.y = a.m[1]*v.x + a.m[5]*v.y + a.m[9]*v.z  + a.m[13]*v.w;
+    r.z = a.m[2]*v.x + a.m[6]*v.y + a.m[10]*v.z + a.m[14]*v.w;
+    r.w = a.m[3]*v.x + a.m[7]*v.y + a.m[11]*v.z + a.m[15]*v.w;
+    return r;
+}

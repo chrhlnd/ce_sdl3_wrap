@@ -1,0 +1,101 @@
+#include <math.h>
+#include <stdint.h>
+
+import "../math/math3d.ce";
+
+typedef struct CameraState {
+    int   mode;         /* 0 = 3/4 oblique view (default), 1 = third-person follow */
+    Vec3  focus;        /* exact look target */
+    Vec3  eye;          /* exact camera world position */
+    float yaw;          /* follow camera Y-rotation (radians; 0 = facing -Z) */
+    float pitch;        /* follow camera tight pitch (radians downward from horizontal) */
+    float view_half_w;  /* approximate visible half-width on ground plane (for minimap) */
+    float view_half_h;  /* approximate visible half-depth on ground plane (for minimap) */
+} CameraState;
+
+static float clampf(float v, float lo, float hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+CameraState camera_init(Vec3 start_pos) {
+    CameraState c;
+    c.mode = 0;
+    c.focus = start_pos;
+    c.eye = vec3_make(start_pos.x, 22.0f, start_pos.z + 17.5f);
+    c.yaw = 0.0f;
+    c.pitch = 0.40f; /* ~23 deg downward */
+    c.view_half_w = 16.0f;
+    c.view_half_h = 9.5f;
+    return c;
+}
+
+/* Forward unit vector on the XZ game plane for follow camera */
+Vec3 camera_forward_xz(const CameraState *cam) {
+    return vec3_make(-sinf(cam->yaw), 0.0f, -cosf(cam->yaw));
+}
+
+/* Right unit vector on the XZ game plane for follow camera (strafe) */
+Vec3 camera_right_xz(const CameraState *cam) {
+    return vec3_make(cosf(cam->yaw), 0.0f, -sinf(cam->yaw));
+}
+
+void camera_apply_mouse_look(CameraState *cam, float mouse_dx, float mouse_dy) {
+    if (cam->mode != 1) {
+        return;
+    }
+    float yaw_sens = 0.0032f;
+    float pitch_sens = 0.0018f;
+    cam->yaw = cam->yaw - mouse_dx * yaw_sens;
+    /* Tight pitch range (~16 deg to ~32 deg) so pitch feedback is clear while keeping the game plane framed */
+    cam->pitch = clampf(cam->pitch + mouse_dy * pitch_sens, 0.28f, 0.56f);
+}
+
+void camera_update(
+    CameraState *cam,
+    Vec3 player_pos,
+    float arena_half_w,
+    float arena_half_h
+) {
+    if (cam->mode == 0) {
+        /* 3/4 Oblique View: exact lock to player (clamped near walls), zero lag, no rotation */
+        float clamp_x = arena_half_w - 13.0f;
+        float clamp_z = arena_half_h - 7.5f;
+        float tx = clampf(player_pos.x, -clamp_x, clamp_x);
+        float tz = clampf(player_pos.z, -clamp_z, clamp_z);
+
+        cam->focus = vec3_make(tx, 0.0f, tz);
+        cam->eye   = vec3_make(tx, 22.0f, tz + 17.5f);
+
+        cam->view_half_w = 16.0f;
+        cam->view_half_h = 9.5f;
+    } else {
+        /* Follow Mode: exact lock behind player along cam->yaw & tight cam->pitch */
+        Vec3 fwd = camera_forward_xz(cam);
+        float dist = 14.5f;
+        float horiz = dist * cosf(cam->pitch);
+        float vert  = dist * sinf(cam->pitch);
+
+        cam->eye = vec3_make(
+            player_pos.x - fwd.x * horiz,
+            1.4f + vert,
+            player_pos.z - fwd.z * horiz
+        );
+        cam->focus = vec3_make(
+            player_pos.x + fwd.x * 4.5f,
+            1.2f,
+            player_pos.z + fwd.z * 4.5f
+        );
+
+        cam->view_half_w = 13.0f;
+        cam->view_half_h = 8.5f;
+    }
+}
+
+Mat4 camera_view_proj(const CameraState *cam, float aspect) {
+    float fovy = (cam->mode == 0) ? 0.785398f : 0.959931f; /* 45 deg vs 55 deg */
+    Mat4 proj = mat4_perspective_zo(fovy, aspect, 0.5f, 200.0f);
+    Mat4 view = mat4_look_at(cam->eye, cam->focus, vec3_make(0.0f, 1.0f, 0.0f));
+    return mat4_mul(proj, view);
+}

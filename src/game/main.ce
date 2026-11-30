@@ -1,0 +1,453 @@
+#include <stdio.h>
+#include <stdint.h>
+#include <stdbool.h>
+#include <string.h>
+#include <math.h>
+#include "mesh3d_vs_dxil.h"
+#include "mesh3d_fs_dxil.h"
+
+import "../sdl3/sdl_core.ce";
+import "../sdl3/sdl_gpu.ce";
+import "../math/math3d.ce";
+import "meshes.ce";
+import "camera.ce";
+import "world.ce";
+
+extern int printf(const char *fmt, ...);
+extern int snprintf(char *buf, size_t n, const char *fmt, ...);
+extern int strcmp(const char *a, const char *b);
+extern void *memset(void *p, int v, size_t n);
+extern float atan2f(float y, float x);
+
+/* Uniform structs matching shaders/mesh3d.vert.hlsl */
+typedef struct FrameUBO {
+    Mat4 view_proj;
+    Vec4 light_dir; /* xyz = dir toward light, w = ambient */
+} FrameUBO;
+
+typedef struct DrawUBO {
+    Mat4 model;
+    Vec4 tint;      /* rgb = multiplier, a = emissive boost */
+} DrawUBO;
+
+static GpuRenderPass draw_mesh_3d(
+    GpuRenderPass rp,
+    GpuMeshView mesh,
+    Mat4 model,
+    float tr, float tg, float tb, float emissive
+) {
+    DrawUBO ubo;
+    ubo.model = model;
+    ubo.tint.x = tr; ubo.tint.y = tg; ubo.tint.z = tb; ubo.tint.w = emissive;
+    const []uint8_t ubo_bytes = span_from((const uint8_t *)&ubo, sizeof(DrawUBO));
+    rp = gpu_rp_push_vertex_uniform(rp, 1, ubo_bytes);
+    rp = gpu_rp_bind_vertex_buffer(rp, 0, mesh.vb, 0);
+    rp = gpu_rp_bind_index_buffer_u16(rp, mesh.ib, 0);
+    rp = gpu_rp_draw_indexed(rp, mesh.index_count);
+    return rp;
+}
+
+/* =========================================================================
+ * Single 3D Frame Render (Arena + Player + Enemies + Humans + Bullets + FX)
+ * ========================================================================= */
+linear choice {
+    Ok    { SdlWindow<Claimed> win; GpuTexture depth_owner; GpuTextureRef depth_ref; };
+    Error { SdlWindow<Claimed> win; GpuTexture depth_owner; const char *msg; };
+}
+render_3d_frame(
+    GpuDevice dev,
+    SdlWindow<Claimed> win,
+    GpuTexture depth_owner,
+    GpuTextureRef depth_ref,
+    GpuPipelineRef pipe3d,
+    const GameMeshesView *meshes,
+    const CameraState *cam,
+    const WorldState *world,
+    float elapsed_s
+) {
+    gpu_acquire_cmd_buf.Result cbr = gpu_acquire_cmd_buf(dev);
+    switch (cbr) {
+        case Error(msg):
+            return Error { .win = win, .depth_owner = depth_owner, .msg = msg };
+        case Ok(cb): {
+            gpu_acquire_swapchain.Result swr = gpu_acquire_swapchain(cb, win);
+            switch (swr) {
+                case Error(cb2, win2, msg):
+                    gpu_cancel_cmd_buf(cb2);
+                    return Error { .win = win2, .depth_owner = depth_owner, .msg = msg };
+                case Minimized(cb2, win2):
+                    gpu_cancel_cmd_buf(cb2);
+                    return Ok { .win = win2, .depth_owner = depth_owner, .depth_ref = depth_ref };
+                case Acquired(cb2, win2, tex): {
+                    if (tex.w != depth_ref.w || tex.h != depth_ref.h) {
+                        gpu_create_depth_texture.Result dtr = gpu_create_depth_texture(dev, tex.w, tex.h);
+                        switch (dtr) {
+                            case Error(msg):
+                                gpu_cancel_cmd_buf(cb2);
+                                return Error { .win = win2, .depth_owner = depth_owner, .msg = msg };
+                            case Ok(new_depth_o, new_depth_r):
+                                gpu_release_texture(dev, depth_owner);
+                                depth_owner = new_depth_o;
+                                depth_ref = new_depth_r;
+                                break;
+                        }
+                    }
+
+                    gpu_begin_render_pass_3d.Result rpr =
+                        gpu_begin_render_pass_3d(cb2, tex, depth_ref, 0.03f, 0.04f, 0.07f, 1.0f);
+                    switch (rpr) {
+                        case Error(cb3, msg):
+                            gpu_cancel_cmd_buf(cb3);
+                            return Error { .win = win2, .depth_owner = depth_owner, .msg = msg };
+                        case Ok(rp): {
+                            float aspect = (tex.h > 0) ? ((float)tex.w / (float)tex.h) : (16.0f / 9.0f);
+                            FrameUBO frame;
+                            frame.view_proj = camera_view_proj(cam, aspect);
+                            Vec3 ld = vec3_norm(vec3_make(0.45f, 0.85f, 0.35f));
+                            frame.light_dir.x = ld.x;
+                            frame.light_dir.y = ld.y;
+                            frame.light_dir.z = ld.z;
+                            frame.light_dir.w = 0.28f;
+
+                            const []uint8_t frame_bytes = span_from((const uint8_t *)&frame, sizeof(FrameUBO));
+                            rp = gpu_rp_bind_pipeline(rp, pipe3d);
+                            rp = gpu_rp_push_vertex_uniform(rp, 0, frame_bytes);
+
+                            Vec3 one = vec3_make(1.0f, 1.0f, 1.0f);
+
+                            /* Arena floor + 3x3 sector grid + perimeter walls */
+                            rp = draw_mesh_3d(rp, meshes->arena, mat4_identity(), 1.0f, 1.0f, 1.0f, 0.0f);
+
+                            /* Player (blinks during invulnerability, hidden on Game Over) */
+                            if (!world->game_over) {
+                                int blink_hide = (world->invuln_timer > 0.0f) && (((int)(elapsed_s * 16.0f) & 1) != 0);
+                                if (!blink_hide) {
+                                    Mat4 pmat = mat4_trs(world->player_pos, world->player_yaw, one);
+                                    rp = draw_mesh_3d(rp, meshes->player, pmat, 1.0f, 1.0f, 1.0f, 0.18f);
+                                }
+                            }
+
+                            /* Enemies */
+                            for (int i = 0; i < MAX_ENEMIES; i = i + 1) {
+                                if (!world->enemies[i].active) continue;
+                                const Enemy *e = &world->enemies[i];
+                                Mat4 emat = mat4_trs(e->pos, e->yaw, one);
+                                if (e->kind == ENEMY_GRUNT) {
+                                    rp = draw_mesh_3d(rp, meshes->grunt, emat, 1.0f, 1.0f, 1.0f, 0.10f);
+                                } else if (e->kind == ENEMY_HULK) {
+                                    float fl = (e->flash > 0.0f) ? 0.85f : 0.06f;
+                                    float tr = (e->flash > 0.0f) ? 2.2f : 1.0f;
+                                    rp = draw_mesh_3d(rp, meshes->hulk, emat, tr, tr, tr, fl);
+                                } else if (e->kind == ENEMY_ELECTRODE) {
+                                    rp = draw_mesh_3d(rp, meshes->electrode, emat, 1.0f, 1.0f, 1.0f, 0.25f);
+                                } else if (e->kind == ENEMY_SPHEROID) {
+                                    rp = draw_mesh_3d(rp, meshes->spheroid, emat, 1.0f, 1.0f, 1.0f, 0.28f);
+                                } else {
+                                    rp = draw_mesh_3d(rp, meshes->enforcer, emat, 1.0f, 1.0f, 1.0f, 0.22f);
+                                }
+                            }
+
+                            /* Humans */
+                            for (int i = 0; i < MAX_HUMANS; i = i + 1) {
+                                if (!world->humans[i].active) continue;
+                                Mat4 hmat = mat4_trs(world->humans[i].pos, 0.0f, one);
+                                rp = draw_mesh_3d(rp, meshes->human, hmat, 1.0f, 1.0f, 1.0f, 0.12f);
+                            }
+
+                            /* Bullets (Player plasma bolts + Enforcer sparks) */
+                            for (int i = 0; i < MAX_BULLETS; i = i + 1) {
+                                if (!world->bullets[i].active) continue;
+                                const Bullet *b = &world->bullets[i];
+                                if (b->is_enemy) {
+                                    Mat4 bmat = mat4_trs(b->pos, elapsed_s * 10.0f, vec3_make(1.4f, 1.4f, 0.7f));
+                                    rp = draw_mesh_3d(rp, meshes->bullet, bmat, 1.0f, 0.92f, 0.15f, 0.90f);
+                                } else {
+                                    Mat4 bmat = mat4_trs(b->pos, b->yaw, vec3_make(1.0f, 1.0f, 1.4f));
+                                    rp = draw_mesh_3d(rp, meshes->bullet, bmat, 0.35f, 0.95f, 1.0f, 0.95f);
+                                }
+                            }
+
+                            /* 3D Burst Particles */
+                            for (int i = 0; i < MAX_PARTICLES; i = i + 1) {
+                                if (!world->particles[i].active) continue;
+                                const Particle *p = &world->particles[i];
+                                float t = (p->max_life > 0.0f) ? (p->life / p->max_life) : 0.0f;
+                                float s = p->scale * t;
+                                if (s < 0.05f) continue;
+                                Mat4 pmat = mat4_trs(vec3_make(p->pos.x, p->pos.y - 0.85f * s, p->pos.z), elapsed_s * 8.0f + (float)i, vec3_make(s, s, s * 0.45f));
+                                rp = draw_mesh_3d(rp, meshes->bullet, pmat, p->r, p->g, p->b, 0.85f);
+                            }
+
+                            GpuCmdBuf cb3 = gpu_end_render_pass(rp);
+                            gpu_submit_cmd_buf.Result sr = gpu_submit_cmd_buf(cb3);
+                            switch (sr) {
+                                case Error(msg):
+                                    return Error { .win = win2, .depth_owner = depth_owner, .msg = msg };
+                                case Ok:
+                                    return Ok { .win = win2, .depth_owner = depth_owner, .depth_ref = depth_ref };
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* =========================================================================
+ * Main Loop
+ * ========================================================================= */
+linear choice {
+    Done  { SdlWindow<Claimed> win; GpuTexture depth_owner; int frames; };
+    Error { SdlWindow<Claimed> win; GpuTexture depth_owner; const char *msg; };
+}
+run_app_loop(
+    GpuDevice dev,
+    SdlWindow<Claimed> win,
+    GpuTexture depth_owner,
+    GpuTextureRef depth_ref,
+    GpuPipelineRef pipe3d,
+    const GameMeshesView *meshes,
+    int smoke_mode
+) {
+    SdlInputState input;
+    memset(&input, 0, sizeof(SdlInputState));
+    input.win_w = 1280;
+    input.win_h = 720;
+
+    WorldState world;
+    world_init(&world, 0x2084CAFEu);
+    CameraState cam = camera_init(world.player_pos);
+
+    uint64_t start_ns = sdl_ticks_ns();
+    uint64_t prev_ns = start_ns;
+    float title_timer = 0.0f;
+    int frames = 0;
+
+    while (!input.quit) {
+        sdl_input_begin_frame(&input);
+        sdl_poll_input(&input);
+
+        uint64_t now_ns = sdl_ticks_ns();
+        float dt = (float)(now_ns - prev_ns) / 1000000000.0f;
+        if (dt > 0.05f) dt = 0.05f;
+        prev_ns = now_ns;
+        float elapsed_s = (float)(now_ns - start_ns) / 1000000000.0f;
+
+        if (input.restart) {
+            world_init(&world, (uint32_t)(now_ns & 0xFFFFFFFFu));
+            cam = camera_init(world.player_pos);
+            win = sdl_set_relative_mouse(win, false);
+        }
+
+        if (input.toggle_camera) {
+            cam.mode = (cam.mode == 0) ? 1 : 0;
+            win = sdl_set_relative_mouse(win, cam.mode == 1);
+            if (cam.mode == 1) {
+                cam.yaw = world.player_yaw;
+            }
+            printf("[Camera] mode -> %s\n", (cam.mode == 0) ? "3/4 Oblique" : "Follow (Mouse Look)");
+        }
+
+        if (cam.mode == 1) {
+            camera_apply_mouse_look(&cam, input.mouse_dx, input.mouse_dy);
+            world.player_yaw = cam.yaw;
+        }
+
+        /* Compute XZ movement vector */
+        float move_f = (float)(input.key_w - input.key_s);
+        float move_r = (float)(input.key_d - input.key_a);
+        Vec3 move_dir = vec3_make(0.0f, 0.0f, 0.0f);
+        if (move_f != 0.0f || move_r != 0.0f) {
+            if (cam.mode == 1) {
+                Vec3 fwd = camera_forward_xz(&cam);
+                Vec3 rgt = camera_right_xz(&cam);
+                move_dir = vec3_norm(vec3_add(vec3_scale(fwd, move_f), vec3_scale(rgt, move_r)));
+            } else {
+                move_dir = vec3_norm(vec3_make(move_r, 0.0f, -move_f));
+                world.player_yaw = atan2f(-move_dir.x, -move_dir.z);
+            }
+        }
+
+        /* Aim & Fire (strictly on the XZ game plane) */
+        if (!world.game_over) {
+            if (cam.mode == 1) {
+                /* Follow mode: Left Click or Up Arrow fires straight ahead along camera_forward_xz */
+                if (input.mouse_down || input.key_up) {
+                    world_fire_player(&world, camera_forward_xz(&cam));
+                }
+            } else {
+                /* 3/4 view: Arrow keys (8-way twin-stick) OR Mouse cursor ground-plane raycast */
+                float ax = (float)(input.key_right - input.key_left);
+                float az = (float)(input.key_down - input.key_up);
+                if (ax != 0.0f || az != 0.0f) {
+                    world_fire_player(&world, vec3_make(ax, 0.0f, az));
+                } else if (input.mouse_down) {
+                    float aspect = (input.win_h > 0) ? ((float)input.win_w / (float)input.win_h) : (16.0f / 9.0f);
+                    Mat4 vp = camera_view_proj(&cam, aspect);
+                    Vec3 hit;
+                    if (world_ray_pick_xz(vp, input.mouse_x, input.mouse_y, (float)input.win_w, (float)input.win_h, &hit)) {
+                        Vec3 aim = vec3_sub(hit, world.player_pos);
+                        aim.y = 0.0f;
+                        if (vec3_len(aim) > 0.1f) {
+                            world_fire_player(&world, aim);
+                        }
+                    }
+                }
+            }
+        }
+
+        world_update(&world, move_dir, dt);
+        camera_update(&cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
+
+        /* Periodic window title HUD update */
+        title_timer = title_timer - dt;
+        if (title_timer <= 0.0f) {
+            title_timer = 0.15f;
+            char title_buf[160];
+            if (world.game_over) {
+                snprintf(title_buf, sizeof(title_buf),
+                         "Robotron 3D | GAME OVER | Score: %d | Wave: %d | Press R to Restart",
+                         world.score, world.wave);
+            } else {
+                snprintf(title_buf, sizeof(title_buf),
+                         "Robotron 3D | Wave %d | Score: %d | Lives: %d | Targets: %d | Cam: %s (C/Tab)",
+                         world.wave, world.score, world.lives, world.remaining_targets,
+                         (cam.mode == 0) ? "3/4" : "Follow");
+            }
+            win = sdl_set_window_title(win, title_buf);
+        }
+
+        render_3d_frame.Result fr = render_3d_frame(
+            dev, win, depth_owner, depth_ref, pipe3d, meshes, &cam, &world, elapsed_s
+        );
+        switch (fr) {
+            case Error(w2, d2, msg):
+                return Error { .win = w2, .depth_owner = d2, .msg = msg };
+            case Ok(w2, d2, dr2):
+                win = w2;
+                depth_owner = d2;
+                depth_ref = dr2;
+                break;
+        }
+
+        frames = frames + 1;
+        if (smoke_mode && frames >= 5) {
+            break;
+        }
+    }
+
+    return Done { .win = win, .depth_owner = depth_owner, .frames = frames };
+}
+
+boundary int main(int argc, char **argv) {
+    int smoke_mode = 0;
+    for (int i = 1; i < argc; i = i + 1) {
+        if (strcmp(argv[i], "--smoke") == 0) {
+            smoke_mode = 1;
+        }
+    }
+
+    sdl_init_video.Result ir = sdl_init_video();
+    switch (ir) {
+        case Error(msg):
+            printf("SDL_Init failed: %s\n", msg);
+            return 1;
+        case Ok(ctx): {
+            defer sdl_quit(ctx);
+
+            sdl_create_window.Result wr = sdl_create_window("CE + SDL3 Robotron 3D", 1280, 720);
+            switch (wr) {
+                case Error(msg):
+                    printf("SDL_CreateWindow failed: %s\n", msg);
+                    return 1;
+                case Ok(win_unclaimed): {
+                    gpu_create_device.Result dr = gpu_create_device(true);
+                    switch (dr) {
+                        case Error(msg):
+                            printf("SDL_CreateGPUDevice failed: %s\n", msg);
+                            sdl_destroy_window(win_unclaimed);
+                            return 1;
+                        case Ok(dev_owner, dev): {
+                            defer gpu_destroy_device(dev_owner);
+                            printf("[Phase 3] SDL3 GPU driver: %s\n", gpu_device_driver(dev));
+
+                            gpu_claim_window.Result cr = gpu_claim_window(dev, win_unclaimed);
+                            switch (cr) {
+                                case Error(win_back, msg):
+                                    printf("gpu_claim_window failed: %s\n", msg);
+                                    sdl_destroy_window(win_back);
+                                    return 1;
+                                case Ok(win_claimed): {
+                                    gpu_swapchain_format.Result sfr = gpu_swapchain_format(dev, win_claimed);
+                                    switch (sfr) {
+                                        case Ok(win_c2, swap_fmt): {
+                                            const []uint8_t vs_code = span_from(g_mesh3d_vs_dxil, (size_t)g_mesh3d_vs_dxil_len);
+                                            const []uint8_t fs_code = span_from(g_mesh3d_fs_dxil, (size_t)g_mesh3d_fs_dxil_len);
+                                            gpu_create_pipeline_3d.Result pr = gpu_create_pipeline_3d(dev, swap_fmt, vs_code, fs_code);
+                                            switch (pr) {
+                                                case Error(msg): {
+                                                    printf("gpu_create_pipeline_3d failed: %s\n", msg);
+                                                    SdlWindow<Unclaimed> wu = gpu_release_window(dev, win_c2);
+                                                    sdl_destroy_window(wu);
+                                                    return 1;
+                                                }
+                                                case Ok(pipe_owner, pipe_ref): {
+                                                    defer gpu_release_pipeline(dev, pipe_owner);
+
+                                                    build_all_game_meshes.Result mr = build_all_game_meshes(dev, world_arena_half_w(), world_arena_half_h());
+                                                    switch (mr) {
+                                                        case Error(msg): {
+                                                            printf("build_all_game_meshes failed: %s\n", msg);
+                                                            SdlWindow<Unclaimed> wu = gpu_release_window(dev, win_c2);
+                                                            sdl_destroy_window(wu);
+                                                            return 1;
+                                                        }
+                                                        case Ok(meshes_owner, meshes_view): {
+                                                            defer destroy_game_meshes(dev, meshes_owner);
+
+                                                            gpu_create_depth_texture.Result dtr = gpu_create_depth_texture(dev, 1280, 720);
+                                                            switch (dtr) {
+                                                                case Error(msg): {
+                                                                    printf("gpu_create_depth_texture failed: %s\n", msg);
+                                                                    SdlWindow<Unclaimed> wu = gpu_release_window(dev, win_c2);
+                                                                    sdl_destroy_window(wu);
+                                                                    return 1;
+                                                                }
+                                                                case Ok(depth_owner, depth_ref): {
+                                                                    run_app_loop.Result lr = run_app_loop(
+                                                                        dev, win_c2, depth_owner, depth_ref, pipe_ref, &meshes_view, smoke_mode
+                                                                    );
+                                                                    switch (lr) {
+                                                                        case Error(w_end, d_end, msg): {
+                                                                            printf("Render error: %s\n", msg);
+                                                                            gpu_release_texture(dev, d_end);
+                                                                            SdlWindow<Unclaimed> wu = gpu_release_window(dev, w_end);
+                                                                            sdl_destroy_window(wu);
+                                                                            return 1;
+                                                                        }
+                                                                        case Done(w_end, d_end, frames): {
+                                                                            printf("[Phase 3] Rendered %d playable Robotron frame(s) cleanly.\n", frames);
+                                                                            gpu_release_texture(dev, d_end);
+                                                                            SdlWindow<Unclaimed> wu = gpu_release_window(dev, w_end);
+                                                                            sdl_destroy_window(wu);
+                                                                            return 0;
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

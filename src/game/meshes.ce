@@ -1,0 +1,454 @@
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+
+import "../math/math3d.ce";
+import "../sdl3/sdl_gpu.ce";
+
+/* Must match shaders/mesh3d.vert.hlsl (40 bytes) */
+typedef struct Vertex3D {
+    float px; float py; float pz;
+    float nx; float ny; float nz;
+    float r;  float g;  float b;  float a;
+} Vertex3D;
+
+typedef struct MeshBuilder {
+    Vertex3D *verts;
+    uint16_t *indices;
+    uint32_t  vcount;
+    uint32_t  vcap;
+    uint32_t  icount;
+    uint32_t  icap;
+} MeshBuilder;
+
+/* Contagiously linear GPU mesh owner + lightweight non-linear view */
+struct GpuMeshOwner {
+    GpuBuffer vb;
+    GpuBuffer ib;
+};
+
+typedef struct GpuMeshView {
+    GpuBufferRef vb;
+    GpuBufferRef ib;
+    uint32_t     index_count;
+} GpuMeshView;
+
+void gpu_destroy_mesh(GpuDevice dev, GpuMeshOwner m) {
+    gpu_release_buffer(dev, m.vb);
+    gpu_release_buffer(dev, m.ib);
+}
+
+static void mb_add_tri(MeshBuilder *mb, Vec3 a, Vec3 b, Vec3 c, float r, float g, float bl, float al) {
+    if (mb->vcount + 3 > mb->vcap || mb->icount + 3 > mb->icap) {
+        return;
+    }
+    Vec3 e1 = vec3_sub(b, a);
+    Vec3 e2 = vec3_sub(c, a);
+    Vec3 n = vec3_norm(vec3_cross(e1, e2));
+
+    uint16_t base = (uint16_t)mb->vcount;
+    Vec3 pts[3];
+    pts[0] = a; pts[1] = b; pts[2] = c;
+    for (int i = 0; i < 3; i = i + 1) {
+        Vertex3D v;
+        v.px = pts[i].x; v.py = pts[i].y; v.pz = pts[i].z;
+        v.nx = n.x;      v.ny = n.y;      v.nz = n.z;
+        v.r  = r;        v.g  = g;        v.b  = bl;       v.a  = al;
+        mb->verts[mb->vcount] = v;
+        mb->vcount = mb->vcount + 1;
+    }
+    mb->indices[mb->icount]     = base;
+    mb->indices[mb->icount + 1] = (uint16_t)(base + 1);
+    mb->indices[mb->icount + 2] = (uint16_t)(base + 2);
+    mb->icount = mb->icount + 3;
+}
+
+/* CCW quad (a, b, c, d) */
+static void mb_add_quad(MeshBuilder *mb, Vec3 a, Vec3 b, Vec3 c, Vec3 d, float r, float g, float bl, float al) {
+    mb_add_tri(mb, a, b, c, r, g, bl, al);
+    mb_add_tri(mb, a, c, d, r, g, bl, al);
+}
+
+/* Axis-aligned box centered at (cx, cy, cz) with half-extents (hx, hy, hz) */
+static void mb_add_box(MeshBuilder *mb, float cx, float cy, float cz, float hx, float hy, float hz, float r, float g, float b) {
+    float x0 = cx - hx; float x1 = cx + hx;
+    float y0 = cy - hy; float y1 = cy + hy;
+    float z0 = cz - hz; float z1 = cz + hz;
+
+    Vec3 p000 = vec3_make(x0, y0, z0);
+    Vec3 p100 = vec3_make(x1, y0, z0);
+    Vec3 p110 = vec3_make(x1, y1, z0);
+    Vec3 p010 = vec3_make(x0, y1, z0);
+    Vec3 p001 = vec3_make(x0, y0, z1);
+    Vec3 p101 = vec3_make(x1, y0, z1);
+    Vec3 p111 = vec3_make(x1, y1, z1);
+    Vec3 p011 = vec3_make(x0, y1, z1);
+
+    /* +Z front */
+    mb_add_quad(mb, p001, p101, p111, p011, r, g, b, 1.0f);
+    /* -Z back */
+    mb_add_quad(mb, p100, p000, p010, p110, r, g, b, 1.0f);
+    /* +X right */
+    mb_add_quad(mb, p101, p100, p110, p111, r, g, b, 1.0f);
+    /* -X left */
+    mb_add_quad(mb, p000, p001, p011, p010, r, g, b, 1.0f);
+    /* +Y top */
+    mb_add_quad(mb, p011, p111, p110, p010, r, g, b, 1.0f);
+    /* -Y bottom */
+    mb_add_quad(mb, p000, p100, p101, p001, r, g, b, 1.0f);
+}
+
+/* Double-pyramid / octahedron centered at (cx, cy, cz) with radii (rx, ry, rz) */
+static void mb_add_octa(MeshBuilder *mb, float cx, float cy, float cz, float rx, float ry, float rz, float r, float g, float b) {
+    Vec3 top = vec3_make(cx, cy + ry, cz);
+    Vec3 bot = vec3_make(cx, cy - ry, cz);
+    Vec3 px  = vec3_make(cx + rx, cy, cz);
+    Vec3 nx  = vec3_make(cx - rx, cy, cz);
+    Vec3 pz  = vec3_make(cx, cy, cz + rz);
+    Vec3 nz  = vec3_make(cx, cy, cz - rz);
+
+    /* Upper 4 faces (CCW looking from outside) */
+    mb_add_tri(mb, pz, px, top, r, g, b, 1.0f);
+    mb_add_tri(mb, px, nz, top, r, g, b, 1.0f);
+    mb_add_tri(mb, nz, nx, top, r, g, b, 1.0f);
+    mb_add_tri(mb, nx, pz, top, r, g, b, 1.0f);
+
+    /* Lower 4 faces */
+    mb_add_tri(mb, px, pz, bot, r, g, b, 1.0f);
+    mb_add_tri(mb, nz, px, bot, r, g, b, 1.0f);
+    mb_add_tri(mb, nx, nz, bot, r, g, b, 1.0f);
+    mb_add_tri(mb, pz, nx, bot, r, g, b, 1.0f);
+}
+
+/* Upload built mesh data to GPU vertex + index buffers */
+linear choice {
+    Ok    { GpuMeshOwner owner; GpuMeshView view; };
+    Error { const char *msg; };
+}
+mesh_upload(GpuDevice dev, const MeshBuilder *mb) {
+    uint32_t vb_size = mb->vcount * (uint32_t)sizeof(Vertex3D);
+    uint32_t ib_size = mb->icount * (uint32_t)sizeof(uint16_t);
+
+    gpu_create_vertex_buffer.Result vbr = gpu_create_vertex_buffer(dev, vb_size);
+    switch (vbr) {
+        case Error(msg):
+            return Error { .msg = msg };
+        case Ok(vb_owner, vb_ref): {
+            gpu_create_index_buffer.Result ibr = gpu_create_index_buffer(dev, ib_size);
+            switch (ibr) {
+                case Error(msg):
+                    gpu_release_buffer(dev, vb_owner);
+                    return Error { .msg = msg };
+                case Ok(ib_owner, ib_ref): {
+                    const []uint8_t vb_span = span_from((const uint8_t *)mb->verts, (size_t)vb_size);
+                    gpu_upload_buffer_bytes.Result ur1 = gpu_upload_buffer_bytes(dev, vb_ref, vb_span);
+                    switch (ur1) {
+                        case Error(msg):
+                            gpu_release_buffer(dev, ib_owner);
+                            gpu_release_buffer(dev, vb_owner);
+                            return Error { .msg = msg };
+                        case Ok: {
+                            const []uint8_t ib_span = span_from((const uint8_t *)mb->indices, (size_t)ib_size);
+                            gpu_upload_buffer_bytes.Result ur2 = gpu_upload_buffer_bytes(dev, ib_ref, ib_span);
+                            switch (ur2) {
+                                case Error(msg):
+                                    gpu_release_buffer(dev, ib_owner);
+                                    gpu_release_buffer(dev, vb_owner);
+                                    return Error { .msg = msg };
+                                case Ok:
+                                    return Ok {
+                                        .owner = GpuMeshOwner { .vb = vb_owner, .ib = ib_owner },
+                                        .view  = GpuMeshView  { .vb = vb_ref, .ib = ib_ref, .index_count = mb->icount }
+                                    };
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* =========================================================================
+ * Procedural Mesh Generators (All Robotron Units + 3x3 Sector Arena)
+ * ========================================================================= */
+static Vertex3D g_tmp_verts[4096];
+static uint16_t g_tmp_indices[4096];
+
+static MeshBuilder mb_reset(void) {
+    MeshBuilder mb;
+    mb.verts = g_tmp_verts;
+    mb.indices = g_tmp_indices;
+    mb.vcount = 0;
+    mb.vcap = 4096;
+    mb.icount = 0;
+    mb.icap = 4096;
+    return mb;
+}
+
+/* 96 x 54 arena (3x3 sectors of 32 x 18), centered at origin */
+mesh_upload.Result build_mesh_arena(GpuDevice dev, float half_w, float half_h) {
+    MeshBuilder mb = mb_reset();
+
+    /* Dark slate floor */
+    Vec3 f0 = vec3_make(-half_w, 0.0f,  half_h);
+    Vec3 f1 = vec3_make( half_w, 0.0f,  half_h);
+    Vec3 f2 = vec3_make( half_w, 0.0f, -half_h);
+    Vec3 f3 = vec3_make(-half_w, 0.0f, -half_h);
+    mb_add_quad(&mb, f0, f1, f2, f3, 0.07f, 0.08f, 0.12f, 1.0f);
+
+    /* Subtle sub-grid lines every 4 units */
+    float y_grid = 0.02f;
+    float gw = 0.05f;
+    for (int ix = -11; ix <= 11; ix = ix + 1) {
+        float x = (float)ix * 4.0f;
+        int is_sector = (ix == -4 || ix == 4);
+        float w = is_sector ? 0.14f : gw;
+        float cr = is_sector ? 0.18f : 0.11f;
+        float cg = is_sector ? 0.45f : 0.14f;
+        float cb = is_sector ? 0.72f : 0.22f;
+        mb_add_quad(&mb,
+            vec3_make(x - w, y_grid,  half_h),
+            vec3_make(x + w, y_grid,  half_h),
+            vec3_make(x + w, y_grid, -half_h),
+            vec3_make(x - w, y_grid, -half_h),
+            cr, cg, cb, 1.0f);
+    }
+    for (int iz = -6; iz <= 6; iz = iz + 1) {
+        float z = (float)iz * 4.5f;
+        int is_sector = (iz == -2 || iz == 2);
+        float w = is_sector ? 0.14f : gw;
+        float cr = is_sector ? 0.18f : 0.11f;
+        float cg = is_sector ? 0.45f : 0.14f;
+        float cb = is_sector ? 0.72f : 0.22f;
+        mb_add_quad(&mb,
+            vec3_make(-half_w, y_grid, z + w),
+            vec3_make( half_w, y_grid, z + w),
+            vec3_make( half_w, y_grid, z - w),
+            vec3_make(-half_w, y_grid, z - w),
+            cr, cg, cb, 1.0f);
+    }
+
+    /* Perimeter walls (solid dark blue-grey + bright cyan top trim) */
+    float wt = 0.8f;
+    float wh = 1.4f;
+    /* North (-Z) and South (+Z) walls */
+    mb_add_box(&mb, 0.0f, wh * 0.5f, -half_h - wt * 0.5f, half_w + wt, wh * 0.5f, wt * 0.5f, 0.16f, 0.22f, 0.34f);
+    mb_add_box(&mb, 0.0f, wh + 0.12f, -half_h - wt * 0.5f, half_w + wt, 0.12f, wt * 0.55f, 0.20f, 0.85f, 1.00f);
+    mb_add_box(&mb, 0.0f, wh * 0.5f,  half_h + wt * 0.5f, half_w + wt, wh * 0.5f, wt * 0.5f, 0.16f, 0.22f, 0.34f);
+    mb_add_box(&mb, 0.0f, wh + 0.12f,  half_h + wt * 0.5f, half_w + wt, 0.12f, wt * 0.55f, 0.20f, 0.85f, 1.00f);
+    /* West (-X) and East (+X) walls */
+    mb_add_box(&mb, -half_w - wt * 0.5f, wh * 0.5f, 0.0f, wt * 0.5f, wh * 0.5f, half_h, 0.16f, 0.22f, 0.34f);
+    mb_add_box(&mb, -half_w - wt * 0.5f, wh + 0.12f, 0.0f, wt * 0.55f, 0.12f, half_h, 0.20f, 0.85f, 1.00f);
+    mb_add_box(&mb,  half_w + wt * 0.5f, wh * 0.5f, 0.0f, wt * 0.5f, wh * 0.5f, half_h, 0.16f, 0.22f, 0.34f);
+    mb_add_box(&mb,  half_w + wt * 0.5f, wh + 0.12f, 0.0f, wt * 0.55f, 0.12f, half_h, 0.20f, 0.85f, 1.00f);
+
+    return mesh_upload(dev, &mb);
+}
+
+/* Player: cyan/white hero with glowing visor and twin side blaster pods */
+mesh_upload.Result build_mesh_player(GpuDevice dev) {
+    MeshBuilder mb = mb_reset();
+    /* Lower boots / base */
+    mb_add_box(&mb, -0.22f, 0.25f, 0.0f, 0.16f, 0.25f, 0.20f, 0.15f, 0.55f, 0.80f);
+    mb_add_box(&mb,  0.22f, 0.25f, 0.0f, 0.16f, 0.25f, 0.20f, 0.15f, 0.55f, 0.80f);
+    /* Torso */
+    mb_add_box(&mb, 0.0f, 0.90f, 0.0f, 0.42f, 0.45f, 0.30f, 0.20f, 0.88f, 1.00f);
+    /* Head + glowing visor facing -Z (forward) */
+    mb_add_box(&mb, 0.0f, 1.58f, 0.0f, 0.28f, 0.26f, 0.28f, 0.92f, 0.96f, 1.00f);
+    mb_add_box(&mb, 0.0f, 1.60f, -0.24f, 0.24f, 0.10f, 0.10f, 0.10f, 1.00f, 0.95f);
+    /* Twin forward blaster pods */
+    mb_add_box(&mb, -0.58f, 0.92f, -0.22f, 0.14f, 0.16f, 0.46f, 0.85f, 0.92f, 1.00f);
+    mb_add_box(&mb,  0.58f, 0.92f, -0.22f, 0.14f, 0.16f, 0.46f, 0.85f, 0.92f, 1.00f);
+    return mesh_upload(dev, &mb);
+}
+
+/* Grunt: angular crimson chaser with dark steel shoulders and bright red core */
+mesh_upload.Result build_mesh_grunt(GpuDevice dev) {
+    MeshBuilder mb = mb_reset();
+    /* Chassis */
+    mb_add_box(&mb, 0.0f, 0.55f, 0.0f, 0.36f, 0.55f, 0.32f, 0.85f, 0.16f, 0.20f);
+    /* Broad shoulders */
+    mb_add_box(&mb, 0.0f, 1.15f, 0.0f, 0.62f, 0.22f, 0.38f, 0.26f, 0.24f, 0.30f);
+    /* Glowing red eye/core */
+    mb_add_octa(&mb, 0.0f, 1.48f, 0.0f, 0.30f, 0.32f, 0.30f, 1.00f, 0.22f, 0.18f);
+    return mesh_upload(dev, &mb);
+}
+
+/* Hulk: tall, bulky indestructible green/bronze twin-pillar monolith */
+mesh_upload.Result build_mesh_hulk(GpuDevice dev) {
+    MeshBuilder mb = mb_reset();
+    /* Heavy body */
+    mb_add_box(&mb, 0.0f, 1.05f, 0.0f, 0.72f, 1.05f, 0.58f, 0.18f, 0.78f, 0.28f);
+    /* Twin armored shoulder pillars */
+    mb_add_box(&mb, -0.78f, 1.45f, 0.0f, 0.28f, 0.75f, 0.48f, 0.65f, 0.50f, 0.20f);
+    mb_add_box(&mb,  0.78f, 1.45f, 0.0f, 0.28f, 0.75f, 0.48f, 0.65f, 0.50f, 0.20f);
+    /* Angry visor brow */
+    mb_add_box(&mb, 0.0f, 1.78f, -0.52f, 0.52f, 0.16f, 0.16f, 0.95f, 1.00f, 0.20f);
+    return mesh_upload(dev, &mb);
+}
+
+/* Electrode: tall amber/orange double-pyramid crystal spire */
+mesh_upload.Result build_mesh_electrode(GpuDevice dev) {
+    MeshBuilder mb = mb_reset();
+    mb_add_box(&mb, 0.0f, 0.18f, 0.0f, 0.42f, 0.18f, 0.42f, 0.55f, 0.28f, 0.10f);
+    mb_add_octa(&mb, 0.0f, 1.15f, 0.0f, 0.42f, 0.98f, 0.42f, 1.00f, 0.58f, 0.10f);
+    return mesh_upload(dev, &mb);
+}
+
+/* Spheroid: floating magenta octahedron with violet cross-ring */
+mesh_upload.Result build_mesh_spheroid(GpuDevice dev) {
+    MeshBuilder mb = mb_reset();
+    mb_add_octa(&mb, 0.0f, 1.10f, 0.0f, 0.68f, 0.68f, 0.68f, 0.95f, 0.18f, 0.85f);
+    mb_add_box(&mb, 0.0f, 1.10f, 0.0f, 0.92f, 0.10f, 0.20f, 0.55f, 0.15f, 0.95f);
+    mb_add_box(&mb, 0.0f, 1.10f, 0.0f, 0.20f, 0.10f, 0.92f, 0.55f, 0.15f, 0.95f);
+    return mesh_upload(dev, &mb);
+}
+
+/* Enforcer: spiky electric-yellow / purple diamond drone */
+mesh_upload.Result build_mesh_enforcer(GpuDevice dev) {
+    MeshBuilder mb = mb_reset();
+    mb_add_octa(&mb, 0.0f, 0.95f, 0.0f, 0.52f, 0.62f, 0.52f, 1.00f, 0.92f, 0.18f);
+    mb_add_box(&mb, 0.0f, 0.95f, 0.0f, 0.78f, 0.14f, 0.14f, 0.65f, 0.20f, 0.95f);
+    return mesh_upload(dev, &mb);
+}
+
+/* Human: slender sky-blue / white rescue figurine */
+mesh_upload.Result build_mesh_human(GpuDevice dev) {
+    MeshBuilder mb = mb_reset();
+    mb_add_box(&mb, 0.0f, 0.65f, 0.0f, 0.24f, 0.65f, 0.18f, 0.35f, 0.78f, 1.00f);
+    mb_add_box(&mb, 0.0f, 1.48f, 0.0f, 0.20f, 0.20f, 0.20f, 0.98f, 0.95f, 0.90f);
+    return mesh_upload(dev, &mb);
+}
+
+/* Bullet / Plasma Bolt: stretched bright prism */
+mesh_upload.Result build_mesh_bullet(GpuDevice dev) {
+    MeshBuilder mb = mb_reset();
+    mb_add_octa(&mb, 0.0f, 0.85f, 0.0f, 0.16f, 0.16f, 0.55f, 1.00f, 1.00f, 1.00f);
+    return mesh_upload(dev, &mb);
+}
+
+/* =========================================================================
+ * Composite Linear Bundle for All Game Meshes
+ *   - CE statically verifies every single GpuMeshOwner is released!
+ * ========================================================================= */
+struct GameMeshesOwner {
+    GpuMeshOwner arena;
+    GpuMeshOwner player;
+    GpuMeshOwner grunt;
+    GpuMeshOwner hulk;
+    GpuMeshOwner electrode;
+    GpuMeshOwner spheroid;
+    GpuMeshOwner enforcer;
+    GpuMeshOwner human;
+    GpuMeshOwner bullet;
+};
+
+typedef struct GameMeshesView {
+    GpuMeshView arena;
+    GpuMeshView player;
+    GpuMeshView grunt;
+    GpuMeshView hulk;
+    GpuMeshView electrode;
+    GpuMeshView spheroid;
+    GpuMeshView enforcer;
+    GpuMeshView human;
+    GpuMeshView bullet;
+} GameMeshesView;
+
+void destroy_game_meshes(GpuDevice dev, GameMeshesOwner m) {
+    gpu_destroy_mesh(dev, m.arena);
+    gpu_destroy_mesh(dev, m.player);
+    gpu_destroy_mesh(dev, m.grunt);
+    gpu_destroy_mesh(dev, m.hulk);
+    gpu_destroy_mesh(dev, m.electrode);
+    gpu_destroy_mesh(dev, m.spheroid);
+    gpu_destroy_mesh(dev, m.enforcer);
+    gpu_destroy_mesh(dev, m.human);
+    gpu_destroy_mesh(dev, m.bullet);
+}
+
+/* Transactional multi-asset loader using defer(dN) + cancel(dN):
+ * Zero duplicated error cleanup across all 9 GPU mesh uploads! */
+linear choice {
+    Ok    { GameMeshesOwner owner; GameMeshesView view; };
+    Error { const char *msg; };
+}
+build_all_game_meshes(GpuDevice dev, float half_w, float half_h) {
+    mesh_upload.Result r0 = build_mesh_arena(dev, half_w, half_h);
+    switch (r0) {
+        case Error(msg): return Error { .msg = msg };
+        case Ok(o0, v0): {
+            defer(d0) gpu_destroy_mesh(dev, o0);
+            mesh_upload.Result r1 = build_mesh_player(dev);
+            switch (r1) {
+                case Error(msg): return Error { .msg = msg };
+                case Ok(o1, v1): {
+                    defer(d1) gpu_destroy_mesh(dev, o1);
+                    mesh_upload.Result r2 = build_mesh_grunt(dev);
+                    switch (r2) {
+                        case Error(msg): return Error { .msg = msg };
+                        case Ok(o2, v2): {
+                            defer(d2) gpu_destroy_mesh(dev, o2);
+                            mesh_upload.Result r3 = build_mesh_hulk(dev);
+                            switch (r3) {
+                                case Error(msg): return Error { .msg = msg };
+                                case Ok(o3, v3): {
+                                    defer(d3) gpu_destroy_mesh(dev, o3);
+                                    mesh_upload.Result r4 = build_mesh_electrode(dev);
+                                    switch (r4) {
+                                        case Error(msg): return Error { .msg = msg };
+                                        case Ok(o4, v4): {
+                                            defer(d4) gpu_destroy_mesh(dev, o4);
+                                            mesh_upload.Result r5 = build_mesh_spheroid(dev);
+                                            switch (r5) {
+                                                case Error(msg): return Error { .msg = msg };
+                                                case Ok(o5, v5): {
+                                                    defer(d5) gpu_destroy_mesh(dev, o5);
+                                                    mesh_upload.Result r6 = build_mesh_enforcer(dev);
+                                                    switch (r6) {
+                                                        case Error(msg): return Error { .msg = msg };
+                                                        case Ok(o6, v6): {
+                                                            defer(d6) gpu_destroy_mesh(dev, o6);
+                                                            mesh_upload.Result r7 = build_mesh_human(dev);
+                                                            switch (r7) {
+                                                                case Error(msg): return Error { .msg = msg };
+                                                                case Ok(o7, v7): {
+                                                                    defer(d7) gpu_destroy_mesh(dev, o7);
+                                                                    mesh_upload.Result r8 = build_mesh_bullet(dev);
+                                                                    switch (r8) {
+                                                                        case Error(msg): return Error { .msg = msg };
+                                                                        case Ok(o8, v8): {
+                                                                            cancel(d7); cancel(d6); cancel(d5); cancel(d4);
+                                                                            cancel(d3); cancel(d2); cancel(d1); cancel(d0);
+                                                                            return Ok {
+                                                                                .owner = GameMeshesOwner {
+                                                                                    .arena = o0, .player = o1, .grunt = o2,
+                                                                                    .hulk = o3, .electrode = o4, .spheroid = o5,
+                                                                                    .enforcer = o6, .human = o7, .bullet = o8
+                                                                                },
+                                                                                .view = GameMeshesView {
+                                                                                    .arena = v0, .player = v1, .grunt = v2,
+                                                                                    .hulk = v3, .electrode = v4, .spheroid = v5,
+                                                                                    .enforcer = v6, .human = v7, .bullet = v8
+                                                                                }
+                                                                            };
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
