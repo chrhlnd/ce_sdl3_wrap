@@ -60,7 +60,16 @@ typedef struct SdlInputState {
     int key_right;
     int toggle_camera;
     int restart;
+    int key_space;
+    int key_enter;
+    int key_backspace;
+    int nav_up;
+    int nav_down;
+    int nav_left;
+    int nav_right;
+    char typed_char;
     int mouse_down;
+    int mouse_clicked;
     float mouse_x;
     float mouse_y;
     float mouse_dx;
@@ -71,6 +80,15 @@ void sdl_input_begin_frame(SdlInputState *in) {
     in->resized = 0;
     in->toggle_camera = 0;
     in->restart = 0;
+    in->key_space = 0;
+    in->key_enter = 0;
+    in->key_backspace = 0;
+    in->nav_up = 0;
+    in->nav_down = 0;
+    in->nav_left = 0;
+    in->nav_right = 0;
+    in->typed_char = 0;
+    in->mouse_clicked = 0;
     in->mouse_dx = 0.0f;
     in->mouse_dy = 0.0f;
 }
@@ -97,6 +115,23 @@ void sdl_poll_input(SdlInputState *in) {
             else if (k == SDLK_RIGHT) in->key_right = 1;
             else if ((k == SDLK_C || k == SDLK_TAB) && !ev.key.repeat) in->toggle_camera = 1;
             else if (k == SDLK_R && !ev.key.repeat) in->restart = 1;
+            else if (k == SDLK_SPACE && !ev.key.repeat) in->key_space = 1;
+            else if ((k == SDLK_RETURN || k == SDLK_KP_ENTER) && !ev.key.repeat) in->key_enter = 1;
+            else if (k == SDLK_BACKSPACE && !ev.key.repeat) in->key_backspace = 1;
+
+            /* Edge-triggered menu navigation (WASD or Arrow keys) */
+            if (!ev.key.repeat) {
+                if (k == SDLK_W || k == SDLK_UP) in->nav_up = 1;
+                else if (k == SDLK_S || k == SDLK_DOWN) in->nav_down = 1;
+                else if (k == SDLK_A || k == SDLK_LEFT) in->nav_left = 1;
+                else if (k == SDLK_D || k == SDLK_RIGHT) in->nav_right = 1;
+
+                if (k >= SDLK_A && k <= SDLK_Z) {
+                    in->typed_char = (char)('A' + (k - SDLK_A));
+                } else if (k >= SDLK_0 && k <= SDLK_9) {
+                    in->typed_char = (char)('0' + (k - SDLK_0));
+                }
+            }
         } else if (ev.type == SDL_EVENT_KEY_UP) {
             uint32_t k = ev.key.key;
             if (k == SDLK_W) in->key_w = 0;
@@ -113,7 +148,10 @@ void sdl_poll_input(SdlInputState *in) {
             in->mouse_dx = in->mouse_dx + ev.motion.xrel;
             in->mouse_dy = in->mouse_dy + ev.motion.yrel;
         } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN) {
-            if (ev.button.button == SDL_BUTTON_LEFT) in->mouse_down = 1;
+            if (ev.button.button == SDL_BUTTON_LEFT) {
+                in->mouse_down = 1;
+                in->mouse_clicked = 1;
+            }
         } else if (ev.type == SDL_EVENT_MOUSE_BUTTON_UP) {
             if (ev.button.button == SDL_BUTTON_LEFT) in->mouse_down = 0;
         }
