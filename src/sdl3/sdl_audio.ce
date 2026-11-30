@@ -1,0 +1,243 @@
+#include <SDL3/SDL.h>
+#include <stdint.h>
+#include <stddef.h>
+#include <stdbool.h>
+#include <string.h>
+#include <math.h>
+
+extern type SDL_AudioStream;
+extern type SDL_AudioSpec;
+
+extern void *memset(void *p, int v, size_t n);
+extern const char *SDL_GetError(void);
+extern SDL_AudioStream *SDL_OpenAudioDeviceStream(uint32_t devid, const SDL_AudioSpec *spec, void *callback, void *userdata);
+extern bool SDL_ResumeAudioStreamDevice(SDL_AudioStream *stream);
+extern bool SDL_PutAudioStreamData(SDL_AudioStream *stream, const void *buf, int len);
+extern int SDL_GetAudioStreamQueued(SDL_AudioStream *stream);
+extern void SDL_DestroyAudioStream(SDL_AudioStream *stream);
+extern float sinf(float x);
+
+enum {
+    SFX_LASER          = 0,
+    SFX_ENEMY_POP      = 1,
+    SFX_HULK_THUD      = 2,
+    SFX_HUMAN_RESCUE   = 3,
+    SFX_PLAYER_HIT     = 4,
+    SFX_PLAYER_EXPLODE = 5,
+    SFX_PLAYER_REFORM  = 6,
+    SFX_WAVE_CLEAR     = 7,
+    SFX_UI_TICK        = 8,
+
+    AUDIO_SAMPLE_RATE  = 44100,
+    AUDIO_MAX_VOICES   = 16,
+    AUDIO_CHUNK_FRAMES = 512
+};
+
+typedef struct SynthVoice {
+    int   active;
+    int   kind;
+    float time;
+    float duration;
+    float phase;
+    float freq_start;
+    float freq_end;
+    float amp;
+} SynthVoice;
+
+/* =========================================================================
+ * Linear SDL3 AudioStream Owner + Non-Linear Handle (Owner/View Split)
+ *   - SdlAudioOwner guarantees SDL_DestroyAudioStream on every exit path.
+ *   - SdlAudio is a lightweight non-linear handle for triggering SFX & pumping.
+ * ========================================================================= */
+linear struct SdlAudioOwner {
+    SDL_AudioStream *stream;
+};
+
+typedef struct SdlAudio {
+    SDL_AudioStream *stream;
+} SdlAudio;
+
+static SynthVoice g_voices[AUDIO_MAX_VOICES];
+static uint32_t   g_noise_rng = 0x9E3779B9u;
+static float      g_mix_buf[AUDIO_CHUNK_FRAMES];
+
+static float audio_noise(void) {
+    uint32_t x = g_noise_rng;
+    x ^= x << 13;
+    x ^= x >> 17;
+    x ^= x << 5;
+    g_noise_rng = x;
+    return ((float)(x & 0xFFFFu) / 32767.5f) - 1.0f;
+}
+
+linear choice {
+    Ok    { SdlAudioOwner owner; SdlAudio audio; };
+    Error { const char *msg; };
+}
+sdl_audio_create(void) {
+    memset(g_voices, 0, sizeof(g_voices));
+
+    SDL_AudioSpec spec;
+    memset(&spec, 0, sizeof(SDL_AudioSpec));
+    spec.format = SDL_AUDIO_F32;
+    spec.channels = 1;
+    spec.freq = AUDIO_SAMPLE_RATE;
+
+    SDL_AudioStream *st = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, NULL, NULL);
+    if (st == NULL) {
+        return Error { .msg = SDL_GetError() };
+    }
+    SDL_ResumeAudioStreamDevice(st);
+    return Ok {
+        .owner = SdlAudioOwner { .stream = st },
+        .audio = SdlAudio      { .stream = st }
+    };
+}
+
+/* Silent fallback owner when no audio playback device is available */
+SdlAudioOwner sdl_audio_create_silent(SdlAudio *out_ref) {
+    memset(g_voices, 0, sizeof(g_voices));
+    out_ref->stream = NULL;
+    return SdlAudioOwner { .stream = NULL };
+}
+
+void sdl_audio_destroy(SdlAudioOwner owner) {
+    if (owner.stream != NULL) {
+        SDL_DestroyAudioStream(owner.stream);
+    }
+    forget(owner);
+}
+
+void sdl_audio_play(SdlAudio audio, int kind) {
+    if (audio.stream == NULL) {
+        return;
+    }
+    /* Find free slot, or overwrite the oldest active voice */
+    int slot = -1;
+    float oldest = -1.0f;
+    for (int i = 0; i < AUDIO_MAX_VOICES; i = i + 1) {
+        if (!g_voices[i].active) {
+            slot = i;
+            break;
+        }
+        if (g_voices[i].time > oldest) {
+            oldest = g_voices[i].time;
+            slot = i;
+        }
+    }
+    if (slot < 0) return;
+
+    SynthVoice *v = &g_voices[slot];
+    v->active = 1;
+    v->kind = kind;
+    v->time = 0.0f;
+    v->phase = 0.0f;
+
+    if (kind == SFX_LASER) {
+        v->duration = 0.09f; v->freq_start = 1150.0f; v->freq_end = 260.0f; v->amp = 0.22f;
+    } else if (kind == SFX_ENEMY_POP) {
+        v->duration = 0.16f; v->freq_start = 320.0f;  v->freq_end = 65.0f;  v->amp = 0.30f;
+    } else if (kind == SFX_HULK_THUD) {
+        v->duration = 0.10f; v->freq_start = 150.0f;  v->freq_end = 85.0f;  v->amp = 0.26f;
+    } else if (kind == SFX_HUMAN_RESCUE) {
+        v->duration = 0.34f; v->freq_start = 520.0f;  v->freq_end = 1320.0f; v->amp = 0.26f;
+    } else if (kind == SFX_PLAYER_HIT) {
+        v->duration = 0.42f; v->freq_start = 420.0f;  v->freq_end = 110.0f; v->amp = 0.34f;
+    } else if (kind == SFX_PLAYER_EXPLODE) {
+        v->duration = 0.72f; v->freq_start = 180.0f;  v->freq_end = 36.0f;  v->amp = 0.42f;
+    } else if (kind == SFX_PLAYER_REFORM) {
+        v->duration = 0.85f; v->freq_start = 240.0f;  v->freq_end = 980.0f; v->amp = 0.24f;
+    } else if (kind == SFX_WAVE_CLEAR) {
+        v->duration = 0.60f; v->freq_start = 440.0f;  v->freq_end = 1180.0f; v->amp = 0.28f;
+    } else {
+        /* SFX_UI_TICK */
+        v->duration = 0.045f; v->freq_start = 880.0f; v->freq_end = 660.0f; v->amp = 0.18f;
+    }
+}
+
+/* Mix and push small audio chunks to keep SDL3 AudioStream smoothly fed (~45ms buffer).
+ * Uses perceptual quadratic gain curve; pass scale=0.12f (~-18.4 dB) for ~1/4 perceived loudness in attract mode. */
+void sdl_audio_pump(SdlAudio audio, int volume_pct, float scale) {
+    if (audio.stream == NULL) {
+        return;
+    }
+    if (volume_pct < 0) volume_pct = 0;
+    if (volume_pct > 100) volume_pct = 100;
+    float norm = (float)volume_pct / 100.0f;
+    float master = (norm * norm) * scale * 0.45f;
+
+    /* Target ~2048 float samples queued (~46ms at 44.1 kHz) */
+    int target_bytes = 2048 * (int)sizeof(float);
+    int chunk_bytes  = AUDIO_CHUNK_FRAMES * (int)sizeof(float);
+    float dt_sample  = 1.0f / (float)AUDIO_SAMPLE_RATE;
+
+    int guard = 0;
+    while (SDL_GetAudioStreamQueued(audio.stream) < target_bytes && guard < 6) {
+        guard = guard + 1;
+        for (int s = 0; s < AUDIO_CHUNK_FRAMES; s = s + 1) {
+            float acc = 0.0f;
+            for (int i = 0; i < AUDIO_MAX_VOICES; i = i + 1) {
+                if (!g_voices[i].active) continue;
+                SynthVoice *v = &g_voices[i];
+                float t = v->time / v->duration;
+                if (t >= 1.0f) {
+                    v->active = 0;
+                    continue;
+                }
+
+                float env = 1.0f - t;
+                float freq = v->freq_start + (v->freq_end - v->freq_start) * t;
+                float out = 0.0f;
+
+                if (v->kind == SFX_LASER) {
+                    /* Crisp square/sawtooth zap */
+                    v->phase = v->phase + freq * dt_sample;
+                    if (v->phase >= 1.0f) v->phase = v->phase - 1.0f;
+                    out = (v->phase < 0.5f) ? 1.0f : -1.0f;
+                } else if (v->kind == SFX_ENEMY_POP) {
+                    /* Noise + low pitch drop */
+                    v->phase = v->phase + freq * dt_sample;
+                    if (v->phase >= 1.0f) v->phase = v->phase - 1.0f;
+                    float sq = (v->phase < 0.5f) ? 0.6f : -0.6f;
+                    out = sq * 0.5f + audio_noise() * 0.5f;
+                } else if (v->kind == SFX_HULK_THUD) {
+                    v->phase = v->phase + freq * dt_sample;
+                    if (v->phase >= 1.0f) v->phase = v->phase - 1.0f;
+                    out = sinf(v->phase * 6.283185f) * 0.8f + audio_noise() * 0.2f;
+                } else if (v->kind == SFX_HUMAN_RESCUE || v->kind == SFX_WAVE_CLEAR) {
+                    /* Stepped retro 4-note rising arpeggio */
+                    int step = (int)(t * 4.0f);
+                    float step_f = v->freq_start * (1.0f + (float)step * 0.25f);
+                    v->phase = v->phase + step_f * dt_sample;
+                    if (v->phase >= 1.0f) v->phase = v->phase - 1.0f;
+                    out = (v->phase < 0.5f) ? 0.8f : -0.8f;
+                } else if (v->kind == SFX_PLAYER_EXPLODE) {
+                    v->phase = v->phase + freq * dt_sample;
+                    if (v->phase >= 1.0f) v->phase = v->phase - 1.0f;
+                    out = audio_noise() * 0.65f + sinf(v->phase * 6.283185f) * 0.35f;
+                } else if (v->kind == SFX_PLAYER_REFORM) {
+                    /* Shimmering rising sine/square sweep */
+                    float mod = 1.0f + 0.15f * sinf(v->time * 55.0f);
+                    v->phase = v->phase + (freq * mod) * dt_sample;
+                    if (v->phase >= 1.0f) v->phase = v->phase - 1.0f;
+                    out = sinf(v->phase * 6.283185f);
+                    env = (t < 0.85f) ? (0.3f + 0.7f * t) : ((1.0f - t) / 0.15f);
+                } else {
+                    /* SFX_PLAYER_HIT / SFX_UI_TICK */
+                    v->phase = v->phase + freq * dt_sample;
+                    if (v->phase >= 1.0f) v->phase = v->phase - 1.0f;
+                    out = (v->phase < 0.5f) ? 1.0f : -1.0f;
+                }
+
+                acc = acc + out * env * v->amp;
+                v->time = v->time + dt_sample;
+            }
+
+            float mixed = acc * master;
+            if (mixed > 0.95f) mixed = 0.95f;
+            if (mixed < -0.95f) mixed = -0.95f;
+            g_mix_buf[s] = mixed;
+        }
+        SDL_PutAudioStreamData(audio.stream, g_mix_buf, chunk_bytes);
+    }
+}

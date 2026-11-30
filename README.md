@@ -7,6 +7,7 @@ A reusable, zero-cost **SDL3 + SDL3 GPU API** linear-type wrapper written in **[
   - `SdlCtx`, `SdlWindow<Unclaimed, Claimed>`, `GpuDeviceOwner` + `GpuDevice`
   - Pure consume-and-return `GpuCmdBuf` -> `GpuRenderPass` / `GpuCopyPass` -> `GpuCmdBuf`
   - `GpuTransferBuf<Unmapped, Mapped>` returning bounds-checked `[]uint8_t` spans
+  - `SdlAudioOwner` + `SdlAudio` (`src/sdl3/sdl_audio.ce`) polyphonic retro arcade synth over `SDL_AudioStream`
   - Encapsulated `linear struct File<Read, Write>` with wildcard `file_close(File<_>)` in `src/io/file.ce`
 - **3D Robotron (`src/game/`)**:
   - 96×54 (3×3 sector) 3D arena with procedural flat-shaded 3D meshes (Player, Grunts, indestructible knockback Hulks, Electrodes, Spheroids, Enforcers, Humans, 3D burst particles)
@@ -19,6 +20,9 @@ A reusable, zero-cost **SDL3 + SDL3 GPU API** linear-type wrapper written in **[
 - **Move**: `W A S D` (`Left Shift` halves walk speed)
 - **Aim & Fire**: Mouse cursor + Left Click (or Arrow keys for 8-way twin-stick in 3/4 view)
 - **Toggle Camera (3/4 ↔ Follow)**: `C` or `Tab`
+- **Pause (in-game)**: `P`
+- **Help / Controls**: `F1`
+- **Volume Down / Up**: `-` / `+` (saved in `%USERPROFILE%\.cerobotron\settings.ini`)
 - **Start / Pick Letter**: `Space` / `Enter` or Left Click
 - **Restart / Quit**: `R` / `Esc`
 

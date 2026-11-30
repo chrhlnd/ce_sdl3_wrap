@@ -13,6 +13,7 @@ extern int printf(const char *fmt, ...);
 
 typedef struct GameSettings {
     int view_mode; /* 0 = 3/4 Oblique, 1 = Follow (Mouse Look) */
+    int volume;    /* 0..100 master SFX volume */
 } GameSettings;
 
 static void settings_build_paths(char *dir_out, size_t dir_cap, char *file_out, size_t file_cap) {
@@ -38,8 +39,12 @@ boundary void settings_save(const GameSettings *s) {
             printf("[Settings] Warning: could not write %s\n", file_path);
             return;
         case Ok(f): {
-            char buf[64];
-            int n = snprintf(buf, sizeof(buf), "[camera]\nview_mode=%d\n", s->view_mode ? 1 : 0);
+            char buf[96];
+            int vol = s->volume;
+            if (vol < 0) vol = 0;
+            if (vol > 100) vol = 100;
+            int n = snprintf(buf, sizeof(buf), "[camera]\nview_mode=%d\n[audio]\nvolume=%d\n",
+                             s->view_mode ? 1 : 0, vol);
             if (n > 0) {
                 const []char sp = span_from(buf, (size_t)n);
                 file_write_span.Result wr = file_write_span(f, sp);
@@ -56,6 +61,7 @@ boundary void settings_save(const GameSettings *s) {
 
 boundary void settings_load(GameSettings *s) {
     s->view_mode = 0;
+    s->volume = 70;
 
     char dir_path[512];
     char file_path[512];
@@ -78,9 +84,13 @@ boundary void settings_load(GameSettings *s) {
                         break;
                     case Line(f2, text): {
                         f = f2;
-                        int vm = 0;
-                        if (sscanf(text.ptr, "view_mode=%d", &vm) == 1) {
-                            s->view_mode = (vm != 0) ? 1 : 0;
+                        int val = 0;
+                        if (sscanf(text.ptr, "view_mode=%d", &val) == 1) {
+                            s->view_mode = (val != 0) ? 1 : 0;
+                        } else if (sscanf(text.ptr, "volume=%d", &val) == 1) {
+                            if (val < 0) val = 0;
+                            if (val > 100) val = 100;
+                            s->volume = val;
                         }
                         break;
                     }

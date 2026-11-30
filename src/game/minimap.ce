@@ -112,6 +112,9 @@ static void glyph_rows_5x7(char c, uint8_t rows[7]) {
     else if (c == 'Y') { rows[0]=0x11; rows[1]=0x11; rows[2]=0x0A; rows[3]=0x04; rows[4]=0x04; rows[5]=0x04; rows[6]=0x04; }
     else if (c == 'Z') { rows[0]=0x1F; rows[1]=0x01; rows[2]=0x02; rows[3]=0x04; rows[4]=0x08; rows[5]=0x10; rows[6]=0x1F; }
     else if (c == '-') { rows[3]=0x0E; }
+    else if (c == '+') { rows[1]=0x04; rows[2]=0x04; rows[3]=0x1F; rows[4]=0x04; rows[5]=0x04; }
+    else if (c == '/') { rows[0]=0x01; rows[1]=0x02; rows[2]=0x04; rows[3]=0x08; rows[4]=0x10; rows[5]=0x10; }
+    else if (c == '%') { rows[0]=0x19; rows[1]=0x1A; rows[2]=0x04; rows[3]=0x04; rows[4]=0x0B; rows[5]=0x13; }
     else if (c == '.') { rows[6]=0x04; }
     else if (c == ':') { rows[2]=0x04; rows[5]=0x04; }
     else if (c == '!') { rows[0]=0x04; rows[1]=0x04; rows[2]=0x04; rows[3]=0x04; rows[4]=0x04; rows[6]=0x04; }
@@ -259,12 +262,16 @@ int minimap_picker_hit_test(float screen_w, float screen_h, float mx, float my) 
     return -1;
 }
 
-/* Builds the 2D minimap + HUD + Attract Top-10 / Initials Entry overlays */
+/* Builds the 2D minimap + HUD + Attract Top-10 / Initials / Pause / Help / Volume overlays */
 uint32_t minimap_build_overlay(
     const WorldState *world,
     const CameraState *cam,
     const HighScoreBoard *board,
     int app_mode,
+    int paused,
+    int show_help,
+    int volume_pct,
+    float vol_toast_timer,
     const char *entry_name,
     int entry_len,
     int picker_idx,
@@ -451,7 +458,7 @@ uint32_t minimap_build_overlay(
         if (((int)(elapsed_s * 2.5f) & 1) == 0) {
             ob_add_text_centered(&ob, "PRESS SPACE OR ENTER TO PLAY", cx, y0 + ph - 52.0f, 2.2f, 0.30f, 1.00f, 0.55f, 1.00f);
         }
-        ob_add_text_centered(&ob, "WASD MOVE  ARROWS OR MOUSE FIRE  C CAM", cx, y0 + ph - 24.0f, 1.5f, 0.65f, 0.78f, 0.90f, 0.90f);
+        ob_add_text_centered(&ob, "F1 HELP   C/TAB CAM   -/+ VOL", cx, y0 + ph - 24.0f, 1.6f, 0.65f, 0.78f, 0.90f, 0.90f);
     }
 
     /* =====================================================================
@@ -540,6 +547,81 @@ uint32_t minimap_build_overlay(
         }
 
         ob_add_text_centered(&ob, "WASD + ENTER OR MOUSE TO PICK", cx, y0 + ph - 26.0f, 1.6f, 0.72f, 0.85f, 0.96f, 0.92f);
+    }
+
+    /* =====================================================================
+     * 5. Full Pause Overlay (P during active play)
+     * ===================================================================== */
+    if (app_mode == APP_PLAYING && paused && !show_help) {
+        float cx = screen_w * 0.5f;
+        float cy = screen_h * 0.5f;
+        float pw = 320.0f;
+        float ph = 130.0f;
+        float x0 = cx - pw * 0.5f;
+        float y0 = cy - ph * 0.5f;
+
+        ob_add_rect(&ob, x0, y0, x0 + pw, y0 + ph, 0.02f, 0.03f, 0.07f, 0.84f);
+        ob_add_outline(&ob, x0, y0, x0 + pw, y0 + ph, 2.5f, 0.30f, 0.90f, 1.00f, 0.95f);
+        ob_add_text_centered(&ob, "PAUSED", cx, y0 + 26.0f, 4.2f, 0.35f, 0.95f, 1.00f, 1.00f);
+        ob_add_text_centered(&ob, "PRESS P TO RESUME", cx, y0 + 82.0f, 2.0f, 0.85f, 0.92f, 1.00f, 0.95f);
+    }
+
+    /* =====================================================================
+     * 6. F1 Help / Controls Overlay
+     * ===================================================================== */
+    if (show_help) {
+        float cx = screen_w * 0.5f;
+        float cy = screen_h * 0.5f;
+        float pw = 500.0f;
+        float ph = 370.0f;
+        float x0 = cx - pw * 0.5f;
+        float y0 = cy - ph * 0.5f;
+
+        ob_add_rect(&ob, x0, y0, x0 + pw, y0 + ph, 0.02f, 0.03f, 0.07f, 0.90f);
+        ob_add_outline(&ob, x0, y0, x0 + pw, y0 + ph, 2.5f, 0.25f, 0.92f, 1.00f, 0.95f);
+
+        ob_add_text_centered(&ob, "CONTROLS & HELP", cx, y0 + 20.0f, 3.2f, 1.00f, 0.90f, 0.25f, 1.00f);
+        ob_add_rect(&ob, x0 + 30.0f, y0 + 54.0f, x0 + pw - 30.0f, y0 + 56.0f, 0.20f, 0.65f, 0.85f, 0.70f);
+
+        float lx = x0 + 34.0f;
+        float ry = y0 + 72.0f;
+        float step = 28.0f;
+        ob_add_text(&ob, "WASD        : MOVE", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
+        ob_add_text(&ob, "LEFT SHIFT  : HALF WALK SPEED", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
+        ob_add_text(&ob, "MOUSE/ARROWS: AIM AND FIRE", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
+        ob_add_text(&ob, "C OR TAB    : 3/4 / FOLLOW CAM", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
+        ob_add_text(&ob, "P           : PAUSE IN GAME", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
+        ob_add_text(&ob, "- / +       : VOLUME DOWN / UP", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
+        ob_add_text(&ob, "R           : RESTART RUN", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
+        ob_add_text(&ob, "F1 / ESC    : HELP / QUIT", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f);
+
+        ob_add_text_centered(&ob, "PRESS F1 TO CLOSE HELP", cx, y0 + ph - 32.0f, 2.0f, 0.30f, 1.00f, 0.60f, 1.00f);
+    }
+
+    /* =====================================================================
+     * 7. Volume Toast Indicator (briefly shown when - or + is pressed)
+     * ===================================================================== */
+    if (vol_toast_timer > 0.0f) {
+        float a = clamp_f(vol_toast_timer * 2.0f, 0.0f, 1.0f);
+        float cx = screen_w * 0.5f;
+        float bw = 220.0f;
+        float bh = 44.0f;
+        float bx0 = cx - bw * 0.5f;
+        float by0 = screen_h - 74.0f;
+
+        ob_add_rect(&ob, bx0, by0, bx0 + bw, by0 + bh, 0.02f, 0.03f, 0.07f, 0.82f * a);
+        ob_add_outline(&ob, bx0, by0, bx0 + bw, by0 + bh, 1.5f, 0.25f, 0.88f, 1.00f, 0.90f * a);
+
+        char vbuf[24];
+        snprintf(vbuf, sizeof(vbuf), "VOLUME: %d%%", volume_pct);
+        ob_add_text_centered(&ob, vbuf, cx, by0 + 8.0f, 1.8f, 0.90f, 0.98f, 1.00f, a);
+
+        float bar_x = bx0 + 18.0f;
+        float bar_y = by0 + 28.0f;
+        float bar_w = bw - 36.0f;
+        ob_add_rect(&ob, bar_x, bar_y, bar_x + bar_w, bar_y + 8.0f, 0.12f, 0.16f, 0.24f, 0.85f * a);
+        float fill = clamp_f((float)volume_pct / 100.0f, 0.0f, 1.0f);
+        ob_add_rect(&ob, bar_x, bar_y, bar_x + bar_w * fill, bar_y + 8.0f, 0.25f, 0.95f, 0.70f, 0.95f * a);
     }
 
     return ob.count;

@@ -32,7 +32,16 @@ enum {
     WAVE_CLEAR_PAUSE = 1,
     WAVE_FADE_OUT    = 2,
     WAVE_BLACK_HOLD  = 3,
-    WAVE_FADE_IN     = 4
+    WAVE_FADE_IN     = 4,
+
+    SFX_BIT_LASER          = 1,
+    SFX_BIT_ENEMY_POP      = 2,
+    SFX_BIT_HULK_THUD      = 4,
+    SFX_BIT_HUMAN_RESCUE   = 8,
+    SFX_BIT_PLAYER_HIT     = 16,
+    SFX_BIT_PLAYER_EXPLODE = 32,
+    SFX_BIT_PLAYER_REFORM  = 64,
+    SFX_BIT_WAVE_CLEAR     = 128
 };
 
 float world_arena_half_w(void) { return 48.0f; }
@@ -96,8 +105,9 @@ typedef struct WorldState {
     int   wave_state;
     float wave_timer;
     float world_fade;
-    int   human_combo;
-    int   remaining_targets; /* Grunts + Spheroids + Enforcers */
+    int      human_combo;
+    int      remaining_targets; /* Grunts + Spheroids + Enforcers */
+    uint32_t sfx_mask;          /* SFX_BIT_* triggered this frame */
 
     /* Pools */
     Enemy    enemies[MAX_ENEMIES];
@@ -377,6 +387,7 @@ static void trigger_player_hit(WorldState *w) {
     w->lives = w->lives - 1;
     w->player_state = PLAYER_HIT_PAUSE;
     w->state_timer = 0.45f;
+    w->sfx_mask = w->sfx_mask | SFX_BIT_PLAYER_HIT;
     printf("[Robotron] Player hit! (pause -> explode -> reform) Lives remaining: %d\n", w->lives);
 }
 
@@ -403,6 +414,7 @@ void world_fire_player(WorldState *w, Vec3 aim_dir_xz) {
     spawn_bullet(w, 0, left_muzzle,  dir, 58.0f);
     spawn_bullet(w, 0, right_muzzle, dir, 58.0f);
     w->fire_cd = 0.11f;
+    w->sfx_mask = w->sfx_mask | SFX_BIT_LASER;
 }
 
 static int is_point_on_screen(Mat4 view_proj, Vec3 pos) {
@@ -496,6 +508,7 @@ void world_update(WorldState *w, Vec3 move_dir_xz, Mat4 view_proj, float dt) {
             if (w->player_state == PLAYER_HIT_PAUSE) {
                 w->player_state = PLAYER_EXPLODING;
                 w->state_timer = 0.90f;
+                w->sfx_mask = w->sfx_mask | SFX_BIT_PLAYER_EXPLODE;
                 spawn_burst(w, w->player_pos, 0.25f, 0.95f, 1.00f, 30, 18.0f);
                 spawn_burst(w, w->player_pos, 1.00f, 0.95f, 0.40f, 18, 13.0f);
             } else if (w->player_state == PLAYER_EXPLODING) {
@@ -523,6 +536,7 @@ void world_update(WorldState *w, Vec3 move_dir_xz, Mat4 view_proj, float dt) {
                 }
                 w->player_state = PLAYER_REFORMING;
                 w->state_timer = 0.95f;
+                w->sfx_mask = w->sfx_mask | SFX_BIT_PLAYER_REFORM;
                 spawn_reform_shards(w, w->player_pos, 0.95f);
             } else if (w->player_state == PLAYER_REFORMING) {
                 w->player_state = PLAYER_ALIVE;
@@ -580,9 +594,11 @@ void world_update(WorldState *w, Vec3 move_dir_xz, Mat4 view_proj, float dt) {
                         e->pos.x = clamp_arena_x(e->pos.x + push.x * 1.4f, 1.4f);
                         e->pos.z = clamp_arena_z(e->pos.z + push.z * 1.4f, 1.4f);
                         e->flash = 0.14f;
+                        w->sfx_mask = w->sfx_mask | SFX_BIT_HULK_THUD;
                         spawn_burst(w, e->pos, 0.4f, 1.0f, 0.3f, 4, 9.0f);
                     } else {
                         e->active = 0;
+                        w->sfx_mask = w->sfx_mask | SFX_BIT_ENEMY_POP;
                         if (e->kind == ENEMY_GRUNT) {
                             add_score(w, 100);
                             spawn_burst(w, e->pos, 1.0f, 0.25f, 0.2f, 10, 12.0f);
@@ -622,6 +638,7 @@ void world_update(WorldState *w, Vec3 move_dir_xz, Mat4 view_proj, float dt) {
             int bonus = w->human_combo * 1000;
             if (bonus > 5000) bonus = 5000;
             add_score(w, bonus);
+            w->sfx_mask = w->sfx_mask | SFX_BIT_HUMAN_RESCUE;
             spawn_burst(w, h->pos, 0.35f, 0.85f, 1.0f, 14, 11.0f);
             printf("[Robotron] Human rescued! +%d pts (Score: %d)\n", bonus, w->score);
         }
@@ -737,6 +754,7 @@ void world_update(WorldState *w, Vec3 move_dir_xz, Mat4 view_proj, float dt) {
         w->wave_state = WAVE_CLEAR_PAUSE;
         w->wave_timer = 0.45f;
         w->world_fade = 1.0f;
+        w->sfx_mask = w->sfx_mask | SFX_BIT_WAVE_CLEAR;
     }
 }
 

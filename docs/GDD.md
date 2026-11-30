@@ -40,8 +40,10 @@ Two live-toggleable 3D camera modes (toggle with `Tab` or `C`):
 | Move (8-way / XZ plane) | `W A S D` | Hold `Left Shift` to halve walk speed |
 | Aim & Fire | **Mouse cursor** (player continuously faces cursor in 3/4 view; mouse-look in Follow) + Left Click | **Arrow Keys** (classic 8-way twin-stick fire) |
 | Toggle Camera (3/4 ↔ Follow) | `Tab` or `C` *(persisted in `%USERPROFILE%\.cerobotron\settings.ini`)* | — |
-| Pause / Resume | `Esc` or `P` | — |
-| Restart (on Game Over) | `R` or `Space` | — |
+| Full Pause (in-game only) | `P` | — |
+| Help / Controls Overlay | `F1` | — |
+| Volume Down / Up | `-` / `+` *(persisted in `settings.ini`; attract mode plays at ~1/4 perceived loudness)* | Numpad `-` / `+` |
+| Restart / Quit | `R` / `Esc` | — |
 
 ---
 

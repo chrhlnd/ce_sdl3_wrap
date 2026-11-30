@@ -10,6 +10,7 @@
 
 import "../sdl3/sdl_core.ce";
 import "../sdl3/sdl_gpu.ce";
+import "../sdl3/sdl_audio.ce";
 import "../math/math3d.ce";
 import "meshes.ce";
 import "camera.ce";
@@ -59,6 +60,20 @@ static void destroy_frame_state(GpuDevice dev, FrameState fs) {
     sdl_destroy_window(wu);
 }
 
+static void dispatch_world_sfx(SdlAudio audio, WorldState *w) {
+    uint32_t m = w->sfx_mask;
+    w->sfx_mask = 0;
+    if (m == 0) return;
+    if (m & SFX_BIT_LASER)          sdl_audio_play(audio, SFX_LASER);
+    if (m & SFX_BIT_ENEMY_POP)      sdl_audio_play(audio, SFX_ENEMY_POP);
+    if (m & SFX_BIT_HULK_THUD)      sdl_audio_play(audio, SFX_HULK_THUD);
+    if (m & SFX_BIT_HUMAN_RESCUE)   sdl_audio_play(audio, SFX_HUMAN_RESCUE);
+    if (m & SFX_BIT_PLAYER_HIT)     sdl_audio_play(audio, SFX_PLAYER_HIT);
+    if (m & SFX_BIT_PLAYER_EXPLODE) sdl_audio_play(audio, SFX_PLAYER_EXPLODE);
+    if (m & SFX_BIT_PLAYER_REFORM)  sdl_audio_play(audio, SFX_PLAYER_REFORM);
+    if (m & SFX_BIT_WAVE_CLEAR)     sdl_audio_play(audio, SFX_WAVE_CLEAR);
+}
+
 static GpuRenderPass draw_mesh_3d(
     GpuRenderPass rp,
     GpuMeshView mesh,
@@ -98,6 +113,10 @@ render_frame(
     const WorldState *world,
     const HighScoreBoard *board,
     int app_mode,
+    int paused,
+    int show_help,
+    int volume_pct,
+    float vol_toast_timer,
     const char *entry_name,
     int entry_len,
     int picker_idx,
@@ -137,9 +156,10 @@ render_frame(
                         }
                     }
 
-                    /* Build 2D minimap + HUD + Attract/Initials overlay and upload via CopyPass on cb2 */
+                    /* Build 2D minimap + HUD + Attract/Initials/Pause/Help/Volume overlay */
                     uint32_t overlay_verts = minimap_build_overlay(
-                        world, cam, board, app_mode, entry_name, entry_len, picker_idx, pending_score,
+                        world, cam, board, app_mode, paused, show_help, volume_pct, vol_toast_timer,
+                        entry_name, entry_len, picker_idx, pending_score,
                         (float)tex.w, (float)tex.h, elapsed_s
                     );
                     const []uint8_t overlay_bytes = minimap_vertex_bytes(overlay_verts);
@@ -297,6 +317,7 @@ linear choice {
 }
 run_app_loop(
     GpuDevice dev,
+    SdlAudio audio,
     FrameState fs,
     GpuPipelineRef pipe3d,
     GpuPipelineRef pipe2d,
@@ -319,6 +340,9 @@ run_app_loop(
     settings_load(&settings);
 
     int app_mode = APP_ATTRACT;
+    int paused = 0;
+    int show_help = 0;
+    float vol_toast_timer = 0.0f;
     int use_mouse_aim = 1;
     char entry_name[4];
     entry_name[0] = 'A'; entry_name[1] = 'A'; entry_name[2] = 'A'; entry_name[3] = '\0';
@@ -341,19 +365,45 @@ run_app_loop(
         prev_ns = now_ns;
         float elapsed_s = (float)(now_ns - start_ns) / 1000000000.0f;
 
+        if (vol_toast_timer > 0.0f) {
+            vol_toast_timer = vol_toast_timer - dt;
+        }
+
+        /* Global volume controls (- / +) saved immediately in settings.ini */
+        if (input.vol_down || input.vol_up) {
+            if (input.vol_down) settings.volume = settings.volume - 10;
+            if (input.vol_up)   settings.volume = settings.volume + 10;
+            if (settings.volume < 0) settings.volume = 0;
+            if (settings.volume > 100) settings.volume = 100;
+            settings_save(&settings);
+            vol_toast_timer = 1.6f;
+            sdl_audio_play(audio, SFX_UI_TICK);
+        }
+
+        /* Global F1 Help toggle */
+        if (input.toggle_help) {
+            show_help = !show_help;
+            if (app_mode == APP_PLAYING && cam.mode == 1) {
+                fs.win = sdl_set_relative_mouse(fs.win, (!show_help && !paused));
+            }
+            sdl_audio_play(audio, SFX_UI_TICK);
+        }
+
         float aspect = (input.win_h > 0) ? ((float)input.win_w / (float)input.win_h) : (16.0f / 9.0f);
         Mat4 cur_vp = camera_view_proj(&cam, aspect);
 
         if (app_mode == APP_ATTRACT) {
-            /* Start real game on Space, Enter, or Left Click */
-            if (input.key_space || input.key_enter || input.mouse_clicked) {
+            /* Start real game on Space, Enter, or Left Click (unless Help is open) */
+            if (!show_help && (input.key_space || input.key_enter || input.mouse_clicked)) {
                 world_init(&world, (uint32_t)(now_ns & 0xFFFFFFFFu));
                 cam = camera_init(world.player_pos);
                 cam.mode = settings.view_mode;
                 fs.win = sdl_set_relative_mouse(fs.win, cam.mode == 1);
                 board.last_inserted_rank = -1;
+                paused = 0;
                 app_mode = APP_PLAYING;
-            } else {
+                sdl_audio_play(audio, SFX_UI_TICK);
+            } else if (!show_help) {
                 /* Auto-play demo underneath at 1/4 speed */
                 if (world.game_over) {
                     world_init(&world, (uint32_t)((now_ns ^ 0x5A5A5A5Au) & 0xFFFFFFFFu));
@@ -368,169 +418,194 @@ run_app_loop(
                     world.player_yaw = atan2f(-ai_move.x, -ai_move.z);
                 }
                 world_update(&world, ai_move, cur_vp, dt * 0.25f);
+                dispatch_world_sfx(audio, &world);
                 camera_update(&cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
             }
         } else if (app_mode == APP_ENTER_INITIALS) {
-            /* Keep 1/4-speed attract demo playing underneath */
-            if (world.game_over) {
-                world_init(&world, (uint32_t)((now_ns ^ 0xA5A5A5A5u) & 0xFFFFFFFFu));
-            }
-            Vec3 ai_move;
-            Vec3 ai_aim;
-            int ai_fire = 0;
-            world_attract_ai(&world, &ai_move, &ai_aim, &ai_fire);
-            if (ai_fire && world.player_state == PLAYER_ALIVE) {
-                world_fire_player(&world, ai_aim);
-            }
-            world_update(&world, ai_move, cur_vp, dt * 0.25f);
-            camera_update(&cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
+            if (!show_help) {
+                /* Keep 1/4-speed attract demo playing underneath */
+                if (world.game_over) {
+                    world_init(&world, (uint32_t)((now_ns ^ 0xA5A5A5A5u) & 0xFFFFFFFFu));
+                }
+                Vec3 ai_move;
+                Vec3 ai_aim;
+                int ai_fire = 0;
+                world_attract_ai(&world, &ai_move, &ai_aim, &ai_fire);
+                if (ai_fire && world.player_state == PLAYER_ALIVE) {
+                    world_fire_player(&world, ai_aim);
+                }
+                world_update(&world, ai_move, cur_vp, dt * 0.25f);
+                dispatch_world_sfx(audio, &world);
+                camera_update(&cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
 
-            /* Onscreen 7x4 Latin letter grid navigation: WASD/Arrows or Mouse */
-            int row = picker_idx / PICKER_COLS;
-            int col = picker_idx % PICKER_COLS;
-            if (input.nav_up)    row = (row + PICKER_ROWS - 1) % PICKER_ROWS;
-            if (input.nav_down)  row = (row + 1) % PICKER_ROWS;
-            if (input.nav_left)  col = (col + PICKER_COLS - 1) % PICKER_COLS;
-            if (input.nav_right) col = (col + 1) % PICKER_COLS;
-            picker_idx = row * PICKER_COLS + col;
+                /* Onscreen 7x4 Latin letter grid navigation: WASD/Arrows or Mouse */
+                int row = picker_idx / PICKER_COLS;
+                int col = picker_idx % PICKER_COLS;
+                if (input.nav_up)    row = (row + PICKER_ROWS - 1) % PICKER_ROWS;
+                if (input.nav_down)  row = (row + 1) % PICKER_ROWS;
+                if (input.nav_left)  col = (col + PICKER_COLS - 1) % PICKER_COLS;
+                if (input.nav_right) col = (col + 1) % PICKER_COLS;
+                int next_idx = row * PICKER_COLS + col;
+                if (next_idx != picker_idx) {
+                    picker_idx = next_idx;
+                    sdl_audio_play(audio, SFX_UI_TICK);
+                }
 
-            int mouse_hit = minimap_picker_hit_test((float)input.win_w, (float)input.win_h, input.mouse_x, input.mouse_y);
-            if (mouse_hit >= 0) {
-                picker_idx = mouse_hit;
-            }
+                int mouse_hit = minimap_picker_hit_test((float)input.win_w, (float)input.win_h, input.mouse_x, input.mouse_y);
+                if (mouse_hit >= 0) {
+                    picker_idx = mouse_hit;
+                }
 
-            if (input.key_backspace && entry_len > 0) {
-                entry_len = entry_len - 1;
-            }
+                if (input.key_backspace && entry_len > 0) {
+                    entry_len = entry_len - 1;
+                    sdl_audio_play(audio, SFX_UI_TICK);
+                }
 
-            int activate = input.key_enter || (input.mouse_clicked && mouse_hit >= 0);
-            if (activate) {
-                if (picker_idx == PICKER_CELL_DEL) {
-                    if (entry_len > 0) {
-                        entry_len = entry_len - 1;
-                    }
-                } else if (picker_idx == PICKER_CELL_OK) {
-                    while (entry_len < 3) {
-                        entry_name[entry_len] = 'A';
-                        entry_len = entry_len + 1;
-                    }
-                    entry_name[3] = '\0';
-                    scores_insert_and_save(&board, entry_name, pending_score);
-                    app_mode = APP_ATTRACT;
-                } else if (picker_idx >= 0 && picker_idx < 26) {
-                    char picked = (char)('A' + picker_idx);
-                    if (entry_len < 3) {
-                        entry_name[entry_len] = picked;
-                        entry_len = entry_len + 1;
-                    } else {
-                        entry_name[2] = picked;
-                    }
-                    if (entry_len == 3) {
-                        /* Auto-highlight OK so pressing Enter again saves cleanly */
-                        picker_idx = PICKER_CELL_OK;
+                int activate = input.key_enter || (input.mouse_clicked && mouse_hit >= 0);
+                if (activate) {
+                    sdl_audio_play(audio, SFX_UI_TICK);
+                    if (picker_idx == PICKER_CELL_DEL) {
+                        if (entry_len > 0) {
+                            entry_len = entry_len - 1;
+                        }
+                    } else if (picker_idx == PICKER_CELL_OK) {
+                        while (entry_len < 3) {
+                            entry_name[entry_len] = 'A';
+                            entry_len = entry_len + 1;
+                        }
+                        entry_name[3] = '\0';
+                        scores_insert_and_save(&board, entry_name, pending_score);
+                        app_mode = APP_ATTRACT;
+                    } else if (picker_idx >= 0 && picker_idx < 26) {
+                        char picked = (char)('A' + picker_idx);
+                        if (entry_len < 3) {
+                            entry_name[entry_len] = picked;
+                            entry_len = entry_len + 1;
+                        } else {
+                            entry_name[2] = picked;
+                        }
+                        if (entry_len == 3) {
+                            picker_idx = PICKER_CELL_OK;
+                        }
                     }
                 }
             }
         } else {
-            /* APP_PLAYING */
-            if (input.restart) {
-                world_init(&world, (uint32_t)(now_ns & 0xFFFFFFFFu));
-                cam = camera_init(world.player_pos);
-                cam.mode = settings.view_mode;
-                fs.win = sdl_set_relative_mouse(fs.win, cam.mode == 1);
-            }
-
-            if (input.toggle_camera) {
-                cam.mode = (cam.mode == 0) ? 1 : 0;
-                settings.view_mode = cam.mode;
-                settings_save(&settings);
-                fs.win = sdl_set_relative_mouse(fs.win, cam.mode == 1);
+            /* APP_PLAYING: P toggles full pause (only while in game) */
+            if (input.toggle_pause && !show_help) {
+                paused = !paused;
                 if (cam.mode == 1) {
-                    cam.yaw = world.player_yaw;
+                    fs.win = sdl_set_relative_mouse(fs.win, !paused);
                 }
-                printf("[Camera] mode -> %s (saved to settings.ini)\n", (cam.mode == 0) ? "3/4 Oblique" : "Follow (Mouse Look)");
+                sdl_audio_play(audio, SFX_UI_TICK);
             }
 
-            if (cam.mode == 1 && world.player_state == PLAYER_ALIVE) {
-                camera_apply_mouse_look(&cam, input.mouse_dx, input.mouse_dy);
-                world.player_yaw = cam.yaw;
-            } else if (cam.mode == 1 && world.player_state == PLAYER_REFORMING) {
-                cam.yaw = 0.0f;
-            }
+            if (!paused && !show_help) {
+                if (input.restart) {
+                    world_init(&world, (uint32_t)(now_ns & 0xFFFFFFFFu));
+                    cam = camera_init(world.player_pos);
+                    cam.mode = settings.view_mode;
+                    fs.win = sdl_set_relative_mouse(fs.win, cam.mode == 1);
+                }
 
-            /* Compute XZ movement vector (Left Shift halves walk speed) */
-            float move_f = (float)(input.key_w - input.key_s);
-            float move_r = (float)(input.key_d - input.key_a);
-            Vec3 move_dir = vec3_make(0.0f, 0.0f, 0.0f);
-            if (move_f != 0.0f || move_r != 0.0f) {
-                if (cam.mode == 1) {
-                    Vec3 fwd = camera_forward_xz(&cam);
-                    Vec3 rgt = camera_right_xz(&cam);
-                    move_dir = vec3_norm(vec3_add(vec3_scale(fwd, move_f), vec3_scale(rgt, move_r)));
-                } else {
-                    move_dir = vec3_norm(vec3_make(move_r, 0.0f, -move_f));
-                    if (!use_mouse_aim) {
-                        world.player_yaw = atan2f(-move_dir.x, -move_dir.z);
+                if (input.toggle_camera) {
+                    cam.mode = (cam.mode == 0) ? 1 : 0;
+                    settings.view_mode = cam.mode;
+                    settings_save(&settings);
+                    fs.win = sdl_set_relative_mouse(fs.win, cam.mode == 1);
+                    if (cam.mode == 1) {
+                        cam.yaw = world.player_yaw;
                     }
+                    printf("[Camera] mode -> %s (saved to settings.ini)\n", (cam.mode == 0) ? "3/4 Oblique" : "Follow (Mouse Look)");
                 }
-                if (input.key_lshift) {
-                    move_dir = vec3_scale(move_dir, 0.5f);
-                }
-            }
 
-            /* Aim & Fire (strictly on the XZ game plane) */
-            if (!world.game_over && world.player_state == PLAYER_ALIVE) {
-                if (cam.mode == 1) {
-                    if (input.mouse_down || input.key_up) {
-                        world_fire_player(&world, camera_forward_xz(&cam));
-                    }
-                } else {
-                    float ax = (float)(input.key_right - input.key_left);
-                    float az = (float)(input.key_down - input.key_up);
-                    if (ax != 0.0f || az != 0.0f) {
-                        use_mouse_aim = 0;
-                        world_fire_player(&world, vec3_make(ax, 0.0f, az));
+                if (cam.mode == 1 && world.player_state == PLAYER_ALIVE && world.wave_state == WAVE_ACTIVE) {
+                    camera_apply_mouse_look(&cam, input.mouse_dx, input.mouse_dy);
+                    world.player_yaw = cam.yaw;
+                } else if (cam.mode == 1 && world.player_state == PLAYER_REFORMING) {
+                    cam.yaw = 0.0f;
+                }
+
+                /* Compute XZ movement vector (Left Shift halves walk speed) */
+                float move_f = (float)(input.key_w - input.key_s);
+                float move_r = (float)(input.key_d - input.key_a);
+                Vec3 move_dir = vec3_make(0.0f, 0.0f, 0.0f);
+                if (move_f != 0.0f || move_r != 0.0f) {
+                    if (cam.mode == 1) {
+                        Vec3 fwd = camera_forward_xz(&cam);
+                        Vec3 rgt = camera_right_xz(&cam);
+                        move_dir = vec3_norm(vec3_add(vec3_scale(fwd, move_f), vec3_scale(rgt, move_r)));
                     } else {
-                        if (input.mouse_moved || input.mouse_down) {
-                            use_mouse_aim = 1;
+                        move_dir = vec3_norm(vec3_make(move_r, 0.0f, -move_f));
+                        if (!use_mouse_aim) {
+                            world.player_yaw = atan2f(-move_dir.x, -move_dir.z);
                         }
-                        if (use_mouse_aim) {
-                            Vec3 hit;
-                            if (world_ray_pick_xz(cur_vp, input.mouse_x, input.mouse_y, (float)input.win_w, (float)input.win_h, &hit)) {
-                                Vec3 aim = vec3_sub(hit, world.player_pos);
-                                aim.y = 0.0f;
-                                if (vec3_len(aim) > 0.1f) {
-                                    world.player_yaw = atan2f(-aim.x, -aim.z);
-                                    if (input.mouse_down) {
-                                        world_fire_player(&world, aim);
+                    }
+                    if (input.key_lshift) {
+                        move_dir = vec3_scale(move_dir, 0.5f);
+                    }
+                }
+
+                /* Aim & Fire (strictly on the XZ game plane) */
+                if (!world.game_over && world.player_state == PLAYER_ALIVE && world.wave_state == WAVE_ACTIVE) {
+                    if (cam.mode == 1) {
+                        if (input.mouse_down || input.key_up) {
+                            world_fire_player(&world, camera_forward_xz(&cam));
+                        }
+                    } else {
+                        float ax = (float)(input.key_right - input.key_left);
+                        float az = (float)(input.key_down - input.key_up);
+                        if (ax != 0.0f || az != 0.0f) {
+                            use_mouse_aim = 0;
+                            world_fire_player(&world, vec3_make(ax, 0.0f, az));
+                        } else {
+                            if (input.mouse_moved || input.mouse_down) {
+                                use_mouse_aim = 1;
+                            }
+                            if (use_mouse_aim) {
+                                Vec3 hit;
+                                if (world_ray_pick_xz(cur_vp, input.mouse_x, input.mouse_y, (float)input.win_w, (float)input.win_h, &hit)) {
+                                    Vec3 aim = vec3_sub(hit, world.player_pos);
+                                    aim.y = 0.0f;
+                                    if (vec3_len(aim) > 0.1f) {
+                                        world.player_yaw = atan2f(-aim.x, -aim.z);
+                                        if (input.mouse_down) {
+                                            world_fire_player(&world, aim);
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
 
-            world_update(&world, move_dir, cur_vp, dt);
-            camera_update(&cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
+                world_update(&world, move_dir, cur_vp, dt);
+                dispatch_world_sfx(audio, &world);
+                camera_update(&cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
 
-            /* Transition out of play when all lives are exhausted */
-            if (world.game_over) {
-                pending_score = world.score;
-                fs.win = sdl_set_relative_mouse(fs.win, false);
-                cam = camera_init(vec3_make(0.0f, 0.0f, 0.0f));
-                world_init(&world, (uint32_t)((now_ns ^ 0x1337C0DEu) & 0xFFFFFFFFu));
+                /* Transition out of play when all lives are exhausted */
+                if (world.game_over) {
+                    pending_score = world.score;
+                    paused = 0;
+                    fs.win = sdl_set_relative_mouse(fs.win, false);
+                    cam = camera_init(vec3_make(0.0f, 0.0f, 0.0f));
+                    world_init(&world, (uint32_t)((now_ns ^ 0x1337C0DEu) & 0xFFFFFFFFu));
 
-                if (scores_qualifies(&board, pending_score)) {
-                    entry_len = 0;
-                    picker_idx = 0;
-                    app_mode = APP_ENTER_INITIALS;
-                } else {
-                    board.last_inserted_rank = -1;
-                    app_mode = APP_ATTRACT;
+                    if (scores_qualifies(&board, pending_score)) {
+                        entry_len = 0;
+                        picker_idx = 0;
+                        app_mode = APP_ENTER_INITIALS;
+                    } else {
+                        board.last_inserted_rank = -1;
+                        app_mode = APP_ATTRACT;
+                    }
                 }
             }
         }
+
+        /* Pump polyphonic retro synth (perceptual ~1/4 loudness = 0.12f in attract/menu modes) */
+        float audio_scale = (app_mode == APP_PLAYING) ? 1.0f : 0.12f;
+        sdl_audio_pump(audio, settings.volume, audio_scale);
 
         /* Periodic window title HUD update */
         title_timer = title_timer - dt;
@@ -539,22 +614,26 @@ run_app_loop(
             char title_buf[160];
             if (app_mode == APP_ATTRACT) {
                 snprintf(title_buf, sizeof(title_buf),
-                         "Robotron 3D | TOP 10 ATTRACT MODE | Press Space or Enter to Play");
+                         "Robotron 3D | TOP 10 ATTRACT MODE | Space/Enter to Play | F1 Help");
             } else if (app_mode == APP_ENTER_INITIALS) {
                 snprintf(title_buf, sizeof(title_buf),
                          "Robotron 3D | NEW HIGH SCORE: %d | Pick 3 Initials", pending_score);
+            } else if (paused) {
+                snprintf(title_buf, sizeof(title_buf),
+                         "Robotron 3D | PAUSED | Wave %d | Score: %d | Press P to Resume",
+                         world.wave, world.score);
             } else {
                 snprintf(title_buf, sizeof(title_buf),
-                         "Robotron 3D | Wave %d | Score: %d | Lives: %d | Targets: %d | Cam: %s (C/Tab)",
-                         world.wave, world.score, world.lives, world.remaining_targets,
-                         (cam.mode == 0) ? "3/4" : "Follow");
+                         "Robotron 3D | Wave %d | Score: %d | Lives: %d | Targets: %d | Vol: %d%% | F1 Help",
+                         world.wave, world.score, world.lives, world.remaining_targets, settings.volume);
             }
             fs.win = sdl_set_window_title(fs.win, title_buf);
         }
 
         render_frame.Result fr = render_frame(
             dev, fs, pipe3d, pipe2d, overlay_vb, meshes, &cam, &world,
-            &board, app_mode, entry_name, entry_len, picker_idx, pending_score, elapsed_s
+            &board, app_mode, paused, show_help, settings.volume, vol_toast_timer,
+            entry_name, entry_len, picker_idx, pending_score, elapsed_s
         );
         switch (fr) {
             case Error(fs2, msg):
@@ -690,8 +769,23 @@ boundary int main(int argc, char **argv) {
                                                                                                 .depth_ref = depth_ref,
                                                                                                 .overlay_tb = ov_tb
                                                                                             };
+                                                                                            SdlAudio audio_ref;
+                                                                                            SdlAudioOwner audio_owner = sdl_audio_create_silent(&audio_ref);
+                                                                                            sdl_audio_create.Result ar = sdl_audio_create();
+                                                                                            switch (ar) {
+                                                                                                case Error(msg):
+                                                                                                    printf("[Audio] Silent fallback: %s\n", msg);
+                                                                                                    break;
+                                                                                                case Ok(ao, a_ref):
+                                                                                                    sdl_audio_destroy(audio_owner);
+                                                                                                    audio_owner = ao;
+                                                                                                    audio_ref = a_ref;
+                                                                                                    break;
+                                                                                            }
+                                                                                            defer sdl_audio_destroy(audio_owner);
+
                                                                                             run_app_loop.Result lr = run_app_loop(
-                                                                                                dev, fs, p3_ref, p2_ref, ov_vb_ref, &meshes_view, smoke_mode
+                                                                                                dev, audio_ref, fs, p3_ref, p2_ref, ov_vb_ref, &meshes_view, smoke_mode
                                                                                             );
                                                                                             switch (lr) {
                                                                                                 case Error(fs_end, msg):
