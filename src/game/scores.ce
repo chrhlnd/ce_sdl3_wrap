@@ -3,13 +3,11 @@
 #include <string.h>
 #include <direct.h>
 
-extern type FILE;
+import "../io/file.ce";
+
 extern const char *getenv(const char *name);
 extern int _mkdir(const char *dirname);
-extern FILE *fopen(const char *filename, const char *mode);
-extern int fclose(FILE *stream);
-extern int fprintf(FILE *stream, const char *fmt, ...);
-extern int fscanf(FILE *stream, const char *fmt, ...);
+extern int sscanf(const char *str, const char *fmt, ...);
 extern int snprintf(char *buf, size_t n, const char *fmt, ...);
 extern int printf(const char *fmt, ...);
 
@@ -62,70 +60,97 @@ static void scores_sort_desc(HighScoreBoard *b) {
     }
 }
 
-static int scores_build_paths(char *dir_out, size_t dir_cap, char *file_out, size_t file_cap) {
+static void scores_build_paths(char *dir_out, size_t dir_cap, char *file_out, size_t file_cap) {
     const char *home = getenv("USERPROFILE");
     if (home == NULL || home[0] == '\0') {
         snprintf(dir_out, dir_cap, ".cerobotron");
         snprintf(file_out, file_cap, ".cerobotron\\scores.txt");
-        return 1;
+        return;
     }
     snprintf(dir_out, dir_cap, "%s\\.cerobotron", home);
     snprintf(file_out, file_cap, "%s\\.cerobotron\\scores.txt", home);
-    return 1;
 }
 
-void scores_save(const HighScoreBoard *b) {
+boundary void scores_save(const HighScoreBoard *b) {
     char dir_path[512];
     char file_path[512];
     scores_build_paths(dir_path, sizeof(dir_path), file_path, sizeof(file_path));
     _mkdir(dir_path);
 
-    FILE *f = fopen(file_path, "w");
-    if (f == NULL) {
-        printf("[Scores] Warning: could not write %s\n", file_path);
-        return;
+    file_open_write.Result fr = file_open_write(file_path);
+    switch (fr) {
+        case Error:
+            printf("[Scores] Warning: could not write %s\n", file_path);
+            return;
+        case Ok(f): {
+            for (int i = 0; i < HIGH_SCORE_COUNT; i = i + 1) {
+                char line[48];
+                int n = snprintf(line, sizeof(line), "%s %d\n", b->entries[i].name, b->entries[i].score);
+                if (n > 0) {
+                    const []char sp = span_from(line, (size_t)n);
+                    file_write_span.Result wr = file_write_span(f, sp);
+                    switch (wr) {
+                        case Ok(f2):    f = f2; break;
+                        case Error(f2): f = f2; break;
+                    }
+                }
+            }
+            file_close(f);
+            return;
+        }
     }
-    for (int i = 0; i < HIGH_SCORE_COUNT; i = i + 1) {
-        fprintf(f, "%s %d\n", b->entries[i].name, b->entries[i].score);
-    }
-    fclose(f);
 }
 
-void scores_load(HighScoreBoard *b) {
+boundary void scores_load(HighScoreBoard *b) {
     scores_fill_defaults(b);
 
     char dir_path[512];
     char file_path[512];
     scores_build_paths(dir_path, sizeof(dir_path), file_path, sizeof(file_path));
 
-    FILE *f = fopen(file_path, "r");
-    if (f == NULL) {
-        /* First run: persist fabricated arcade defaults */
-        scores_save(b);
-        return;
-    }
+    file_open_read.Result fr = file_open_read(file_path);
+    switch (fr) {
+        case Error:
+            /* First run: persist fabricated arcade defaults */
+            scores_save(b);
+            return;
+        case Ok(f): {
+            int loaded = 0;
+            int done = 0;
+            while (!done && loaded < HIGH_SCORE_COUNT) {
+                char line_buf[64];
+                file_read_line.Result lr = file_read_line(f, span_array(line_buf));
+                switch (lr) {
+                    case Eof(f2):
+                        f = f2;
+                        done = 1;
+                        break;
+                    case Line(f2, text): {
+                        f = f2;
+                        char buf[16];
+                        int sc = 0;
+                        if (sscanf(text.ptr, "%15s %d", buf, &sc) == 2) {
+                            char n0 = (buf[0] != '\0') ? buf[0] : 'A';
+                            char n1 = (buf[0] != '\0' && buf[1] != '\0') ? buf[1] : 'A';
+                            char n2 = (buf[0] != '\0' && buf[1] != '\0' && buf[2] != '\0') ? buf[2] : 'A';
+                            b->entries[loaded].name[0] = n0;
+                            b->entries[loaded].name[1] = n1;
+                            b->entries[loaded].name[2] = n2;
+                            b->entries[loaded].name[3] = '\0';
+                            b->entries[loaded].score = sc;
+                            loaded = loaded + 1;
+                        }
+                        break;
+                    }
+                }
+            }
+            file_close(f);
 
-    int loaded = 0;
-    while (loaded < HIGH_SCORE_COUNT) {
-        char buf[16];
-        int sc = 0;
-        if (fscanf(f, "%15s %d", buf, &sc) != 2) {
-            break;
+            if (loaded > 0) {
+                scores_sort_desc(b);
+            }
+            return;
         }
-        char n0 = (buf[0] != '\0') ? buf[0] : 'A';
-        char n1 = (buf[0] != '\0' && buf[1] != '\0') ? buf[1] : 'A';
-        char n2 = (buf[0] != '\0' && buf[1] != '\0' && buf[2] != '\0') ? buf[2] : 'A';
-        b->entries[loaded].name[0] = n0;
-        b->entries[loaded].name[1] = n1;
-        b->entries[loaded].name[2] = n2;
-        b->entries[loaded].name[3] = '\0';
-        b->entries[loaded].score = sc;
-        loaded = loaded + 1;
-    }
-    fclose(f);
-
-    if (loaded > 0) {
-        scores_sort_desc(b);
     }
 }
 
