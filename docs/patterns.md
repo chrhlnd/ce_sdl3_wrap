@@ -73,25 +73,25 @@ GpuCmdBuf gpu_end_render_pass(GpuRenderPass rp);
 
 ---
 
-## 7. Block-Scoped `do { defer ... break; } while (0);` When Returning a Linear Parent
-**Context:** A middle-layer helper takes a linear parent `dev`, creates temporary children (`tb`, `vb`, `ib`), and must **return** `dev` on both `Ok` and `Error` while using LIFO `defer` to clean up children on failure.
+## 7. `defer return <expr>;` When Returning a Linear Parent After Child Cleanup
+**Context:** A middle-layer helper takes a linear parent `dev`, creates temporary children (`vs`, `fs`, `tb`, `vb`, `ib`), and must **return** `dev` on both `Ok` and `Error` while using LIFO `defer` to clean up children first.
 
-**Why it matters:** Because `defer` is block-scoped and function-scope `defer`s run *after* `return <expr>` evaluates, `return Error { .dev = dev }` would move `dev` before `defer dev = release(dev, child);` runs.
+**Why it matters:** Normal `return <expr>;` evaluates `<expr>` before running active `defer`s (safe for `defer free(buf); return buf[0];`), so `return Error { .dev = dev }` would move `dev` before `defer dev = release(dev, child);` runs.
 
-**Pattern:** Wrap child steps and their `defer`s in a C99 breakable block (`do { ... break; } while (0);`):
+**Pattern:** Use **`defer return <expr>;`** (`chrhlnd/c_extended#6`), which runs all active LIFO `defer`s *first* and then evaluates and returns `<expr>`:
 ```c
-const char *err_msg = NULL;
-do {
-    Ok(dev, tb) = gpu_create_upload_transfer_buf(dev, sz) else {
-        case Error(dev, msg): err_msg = msg; break;
-    };
-    defer dev = gpu_release_transfer_buf(dev, tb);
-    ...
-} while (0);
-if (err_msg != NULL) return Error { .dev = dev, .msg = err_msg };
-return Ok { .dev = dev };
+Ok(dev, tb) = gpu_create_upload_transfer_buf(dev, sz) else {
+    case Error(dev, msg): return Error { .dev = dev, .msg = msg };
+};
+defer dev = gpu_release_transfer_buf(dev, tb);
+
+Ok(dev, tb, mapped_bytes) = gpu_map_transfer_buf(dev, tb, false) else {
+    case Error(dev, tb, msg): defer return Error { .dev = dev, .msg = msg };
+};
+...
+defer return Ok { .dev = dev };
 ```
-On `break;` (or normal fall-through), the block's registered LIFO `defer`s fire *before* `return`, leaving `dev` live and ready to return.
+*(Tip: if `<expr>` reads thread-local C error state like `SDL_GetError()`, capture `const char *err = SDL_GetError();` before `defer return` so cleanup calls don't overwrite it.)*
 
 ---
 

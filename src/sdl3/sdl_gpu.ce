@@ -525,11 +525,12 @@ gpu_create_pipeline_3d(
     Ok(dev, vs) = gpu_create_shader_dxil(dev, vs_dxil, 0, 2) else {
         case Error(dev, msg): return Error { .dev = dev, .msg = msg };
     };
+    defer dev = gpu_release_shader(dev, vs);
+
     Ok(dev, fs) = gpu_create_shader_dxil(dev, fs_dxil, 1, 0) else {
-        case Error(dev, msg):
-            dev = gpu_release_shader(dev, vs);
-            return Error { .dev = dev, .msg = msg };
+        case Error(dev, msg): defer return Error { .dev = dev, .msg = msg };
     };
+    defer dev = gpu_release_shader(dev, fs);
 
     SDL_GPUVertexBufferDescription vb_desc;
     memset(&vb_desc, 0, sizeof(SDL_GPUVertexBufferDescription));
@@ -579,12 +580,11 @@ gpu_create_pipeline_3d(
     info.target_info.has_depth_stencil_target = true;
 
     SDL_GPUGraphicsPipeline *p = SDL_CreateGPUGraphicsPipeline(dev.ptr, &info);
-    dev = gpu_release_shader(dev, fs);
-    dev = gpu_release_shader(dev, vs);
     if (p == NULL) {
-        return Error { .dev = dev, .msg = SDL_GetError() };
+        const char *err = SDL_GetError();
+        defer return Error { .dev = dev, .msg = err };
     }
-    return Ok {
+    defer return Ok {
         .dev   = dev,
         .owner = GpuPipeline    { .ptr = p },
         .ref   = GpuPipelineRef { .ptr = p }
@@ -605,11 +605,12 @@ gpu_create_pipeline_2d(
     Ok(dev, vs) = gpu_create_shader_dxil(dev, vs_dxil, 0, 1) else {
         case Error(dev, msg): return Error { .dev = dev, .msg = msg };
     };
+    defer dev = gpu_release_shader(dev, vs);
+
     Ok(dev, fs) = gpu_create_shader_dxil(dev, fs_dxil, 1, 0) else {
-        case Error(dev, msg):
-            dev = gpu_release_shader(dev, vs);
-            return Error { .dev = dev, .msg = msg };
+        case Error(dev, msg): defer return Error { .dev = dev, .msg = msg };
     };
+    defer dev = gpu_release_shader(dev, fs);
 
     SDL_GPUVertexBufferDescription vb_desc;
     memset(&vb_desc, 0, sizeof(SDL_GPUVertexBufferDescription));
@@ -659,12 +660,11 @@ gpu_create_pipeline_2d(
     info.target_info.has_depth_stencil_target = true;
 
     SDL_GPUGraphicsPipeline *p = SDL_CreateGPUGraphicsPipeline(dev.ptr, &info);
-    dev = gpu_release_shader(dev, fs);
-    dev = gpu_release_shader(dev, vs);
     if (p == NULL) {
-        return Error { .dev = dev, .msg = SDL_GetError() };
+        const char *err = SDL_GetError();
+        defer return Error { .dev = dev, .msg = err };
     }
-    return Ok {
+    defer return Ok {
         .dev   = dev,
         .owner = GpuPipeline    { .ptr = p },
         .ref   = GpuPipelineRef { .ptr = p }
@@ -803,49 +803,41 @@ gpu_upload_buffer_bytes(GpuDevice dev, GpuBufferRef dst, const []uint8_t data) {
     }
     uint32_t sz = (uint32_t)data.len;
 
-    const char *err_msg = NULL;
-    do {
-        Ok(dev, tb) = gpu_create_upload_transfer_buf(dev, sz) else {
-            case Error(dev, msg): err_msg = msg; break;
-        };
-        defer dev = gpu_release_transfer_buf(dev, tb);
+    Ok(dev, tb) = gpu_create_upload_transfer_buf(dev, sz) else {
+        case Error(dev, msg): return Error { .dev = dev, .msg = msg };
+    };
+    defer dev = gpu_release_transfer_buf(dev, tb);
 
-        Ok(dev, tb, mapped_bytes) = gpu_map_transfer_buf(dev, tb, false) else {
-            case Error(dev, tb, msg): err_msg = msg; break;
-        };
-        memcpy(mapped_bytes.ptr, data.ptr, data.len);
-        Ok(dev, tb) = gpu_unmap_transfer_buf(dev, tb);
+    Ok(dev, tb, mapped_bytes) = gpu_map_transfer_buf(dev, tb, false) else {
+        case Error(dev, tb, msg): defer return Error { .dev = dev, .msg = msg };
+    };
+    memcpy(mapped_bytes.ptr, data.ptr, data.len);
+    Ok(dev, tb) = gpu_unmap_transfer_buf(dev, tb);
 
-        Ok(dev, cb) = gpu_acquire_cmd_buf(dev) else {
-            case Error(dev, msg): err_msg = msg; break;
-        };
+    Ok(dev, cb) = gpu_acquire_cmd_buf(dev) else {
+        case Error(dev, msg): defer return Error { .dev = dev, .msg = msg };
+    };
 
-        Ok(cp) = gpu_begin_copy_pass(cb) else {
-            case Error(cb, msg):
-                gpu_cancel_cmd_buf(cb);
-                err_msg = msg;
-                break;
-        };
+    Ok(cp) = gpu_begin_copy_pass(cb) else {
+        case Error(cb, msg):
+            gpu_cancel_cmd_buf(cb);
+            defer return Error { .dev = dev, .msg = msg };
+    };
 
-        SDL_GPUTransferBufferLocation src_loc;
-        src_loc.transfer_buffer = tb.ptr;
-        src_loc.offset = 0;
+    SDL_GPUTransferBufferLocation src_loc;
+    src_loc.transfer_buffer = tb.ptr;
+    src_loc.offset = 0;
 
-        SDL_GPUBufferRegion dst_reg;
-        dst_reg.buffer = dst.ptr;
-        dst_reg.offset = 0;
-        dst_reg.size = sz;
+    SDL_GPUBufferRegion dst_reg;
+    dst_reg.buffer = dst.ptr;
+    dst_reg.offset = 0;
+    dst_reg.size = sz;
 
-        SDL_UploadToGPUBuffer(cp.cp_ptr, &src_loc, &dst_reg, false);
-        cb = gpu_end_copy_pass(cp);
+    SDL_UploadToGPUBuffer(cp.cp_ptr, &src_loc, &dst_reg, false);
+    cb = gpu_end_copy_pass(cp);
 
-        Ok() = gpu_submit_cmd_buf(cb) else {
-            case Error(msg): err_msg = msg; break;
-        };
-    } while (0);
-
-    if (err_msg != NULL) {
-        return Error { .dev = dev, .msg = err_msg };
-    }
-    return Ok { .dev = dev };
+    Ok() = gpu_submit_cmd_buf(cb) else {
+        case Error(msg): defer return Error { .dev = dev, .msg = msg };
+    };
+    defer return Ok { .dev = dev };
 }
