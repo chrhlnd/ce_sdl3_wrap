@@ -772,35 +772,28 @@ gpu_cmd_upload_dynamic(
         return Error { .cb = cb, .tb = tb, .msg = "gpu_cmd_upload_dynamic: data exceeds buffer size" };
     }
 
-    gpu_map_transfer_buf.Result mr = gpu_map_transfer_buf(dev, tb, true);
-    switch (mr) {
-        case Error(tb_back, msg):
-            return Error { .cb = cb, .tb = tb_back, .msg = msg };
-        case Ok(tb_mapped, mapped_bytes): {
-            memcpy(mapped_bytes.ptr, data.ptr, data.len);
-            GpuTransferBuf<Unmapped> tb_unmapped = gpu_unmap_transfer_buf(dev, tb_mapped);
+    Ok(tb_mapped, mapped_bytes) = gpu_map_transfer_buf(dev, tb, true) else {
+        case Error(tb_back, msg): return Error { .cb = cb, .tb = tb_back, .msg = msg };
+    };
+    memcpy(mapped_bytes.ptr, data.ptr, data.len);
+    GpuTransferBuf<Unmapped> tb_unmapped = gpu_unmap_transfer_buf(dev, tb_mapped);
 
-            gpu_begin_copy_pass.Result cpr = gpu_begin_copy_pass(cb);
-            switch (cpr) {
-                case Error(cb_back, msg):
-                    return Error { .cb = cb_back, .tb = tb_unmapped, .msg = msg };
-                case Ok(cp): {
-                    SDL_GPUTransferBufferLocation src_loc;
-                    src_loc.transfer_buffer = tb_unmapped.ptr;
-                    src_loc.offset = 0;
+    Ok(cp) = gpu_begin_copy_pass(cb) else {
+        case Error(cb_back, msg): return Error { .cb = cb_back, .tb = tb_unmapped, .msg = msg };
+    };
 
-                    SDL_GPUBufferRegion dst_reg;
-                    dst_reg.buffer = dst.ptr;
-                    dst_reg.offset = 0;
-                    dst_reg.size = sz;
+    SDL_GPUTransferBufferLocation src_loc;
+    src_loc.transfer_buffer = tb_unmapped.ptr;
+    src_loc.offset = 0;
 
-                    SDL_UploadToGPUBuffer(cp.cp_ptr, &src_loc, &dst_reg, true);
-                    GpuCmdBuf cb2 = gpu_end_copy_pass(cp);
-                    return Ok { .cb = cb2, .tb = tb_unmapped };
-                }
-            }
-        }
-    }
+    SDL_GPUBufferRegion dst_reg;
+    dst_reg.buffer = dst.ptr;
+    dst_reg.offset = 0;
+    dst_reg.size = sz;
+
+    SDL_UploadToGPUBuffer(cp.cp_ptr, &src_loc, &dst_reg, true);
+    GpuCmdBuf cb2 = gpu_end_copy_pass(cp);
+    return Ok { .cb = cb2, .tb = tb_unmapped };
 }
 
 /* One-shot safe upload helper: exercises TransferBuf<Unmapped <-> Mapped> + CopyPass */
@@ -813,56 +806,44 @@ gpu_upload_buffer_bytes(GpuDevice dev, GpuBufferRef dst, const []uint8_t data) {
         return Ok {};
     }
     uint32_t sz = (uint32_t)data.len;
-    gpu_create_upload_transfer_buf.Result tbr = gpu_create_upload_transfer_buf(dev, sz);
-    switch (tbr) {
-        case Error(msg):
+
+    Ok(tb) = gpu_create_upload_transfer_buf(dev, sz) else {
+        case Error(msg): return Error { .msg = msg };
+    };
+
+    Ok(tb_mapped, mapped_bytes) = gpu_map_transfer_buf(dev, tb, false) else {
+        case Error(tb_back, msg):
+            gpu_release_transfer_buf(dev, tb_back);
             return Error { .msg = msg };
-        case Ok(tb): {
-            gpu_map_transfer_buf.Result mr = gpu_map_transfer_buf(dev, tb, false);
-            switch (mr) {
-                case Error(tb_back, msg):
-                    gpu_release_transfer_buf(dev, tb_back);
-                    return Error { .msg = msg };
-                case Ok(tb_mapped, mapped_bytes): {
-                    memcpy(mapped_bytes.ptr, data.ptr, data.len);
-                    GpuTransferBuf<Unmapped> tb_unmapped = gpu_unmap_transfer_buf(dev, tb_mapped);
-                    defer gpu_release_transfer_buf(dev, tb_unmapped);
+    };
+    memcpy(mapped_bytes.ptr, data.ptr, data.len);
+    GpuTransferBuf<Unmapped> tb_unmapped = gpu_unmap_transfer_buf(dev, tb_mapped);
+    defer gpu_release_transfer_buf(dev, tb_unmapped);
 
-                    gpu_acquire_cmd_buf.Result cbr = gpu_acquire_cmd_buf(dev);
-                    switch (cbr) {
-                        case Error(msg):
-                            return Error { .msg = msg };
-                        case Ok(cb): {
-                            gpu_begin_copy_pass.Result cpr = gpu_begin_copy_pass(cb);
-                            switch (cpr) {
-                                case Error(cb2, msg):
-                                    gpu_cancel_cmd_buf(cb2);
-                                    return Error { .msg = msg };
-                                case Ok(cp): {
-                                    SDL_GPUTransferBufferLocation src_loc;
-                                    src_loc.transfer_buffer = tb_unmapped.ptr;
-                                    src_loc.offset = 0;
+    Ok(cb) = gpu_acquire_cmd_buf(dev) else {
+        case Error(msg): return Error { .msg = msg };
+    };
 
-                                    SDL_GPUBufferRegion dst_reg;
-                                    dst_reg.buffer = dst.ptr;
-                                    dst_reg.offset = 0;
-                                    dst_reg.size = sz;
+    Ok(cp) = gpu_begin_copy_pass(cb) else {
+        case Error(cb2, msg):
+            gpu_cancel_cmd_buf(cb2);
+            return Error { .msg = msg };
+    };
 
-                                    SDL_UploadToGPUBuffer(cp.cp_ptr, &src_loc, &dst_reg, false);
-                                    GpuCmdBuf cb2 = gpu_end_copy_pass(cp);
-                                    gpu_submit_cmd_buf.Result sr = gpu_submit_cmd_buf(cb2);
-                                    switch (sr) {
-                                        case Error(msg):
-                                            return Error { .msg = msg };
-                                        case Ok:
-                                            return Ok {};
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    SDL_GPUTransferBufferLocation src_loc;
+    src_loc.transfer_buffer = tb_unmapped.ptr;
+    src_loc.offset = 0;
+
+    SDL_GPUBufferRegion dst_reg;
+    dst_reg.buffer = dst.ptr;
+    dst_reg.offset = 0;
+    dst_reg.size = sz;
+
+    SDL_UploadToGPUBuffer(cp.cp_ptr, &src_loc, &dst_reg, false);
+    GpuCmdBuf cb2 = gpu_end_copy_pass(cp);
+
+    Ok() = gpu_submit_cmd_buf(cb2) else {
+        case Error(msg): return Error { .msg = msg };
+    };
+    return Ok {};
 }

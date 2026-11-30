@@ -129,44 +129,32 @@ mesh_upload(GpuDevice dev, const MeshBuilder *mb) {
     uint32_t vb_size = mb->vcount * (uint32_t)sizeof(Vertex3D);
     uint32_t ib_size = mb->icount * (uint32_t)sizeof(uint16_t);
 
-    gpu_create_vertex_buffer.Result vbr = gpu_create_vertex_buffer(dev, vb_size);
-    switch (vbr) {
-        case Error(msg):
-            return Error { .msg = msg };
-        case Ok(vb_owner, vb_ref): {
-            gpu_create_index_buffer.Result ibr = gpu_create_index_buffer(dev, ib_size);
-            switch (ibr) {
-                case Error(msg):
-                    gpu_release_buffer(dev, vb_owner);
-                    return Error { .msg = msg };
-                case Ok(ib_owner, ib_ref): {
-                    const []uint8_t vb_span = span_from((const uint8_t *)mb->verts, (size_t)vb_size);
-                    gpu_upload_buffer_bytes.Result ur1 = gpu_upload_buffer_bytes(dev, vb_ref, vb_span);
-                    switch (ur1) {
-                        case Error(msg):
-                            gpu_release_buffer(dev, ib_owner);
-                            gpu_release_buffer(dev, vb_owner);
-                            return Error { .msg = msg };
-                        case Ok: {
-                            const []uint8_t ib_span = span_from((const uint8_t *)mb->indices, (size_t)ib_size);
-                            gpu_upload_buffer_bytes.Result ur2 = gpu_upload_buffer_bytes(dev, ib_ref, ib_span);
-                            switch (ur2) {
-                                case Error(msg):
-                                    gpu_release_buffer(dev, ib_owner);
-                                    gpu_release_buffer(dev, vb_owner);
-                                    return Error { .msg = msg };
-                                case Ok:
-                                    return Ok {
-                                        .owner = GpuMeshOwner { .vb = vb_owner, .ib = ib_owner },
-                                        .view  = GpuMeshView  { .vb = vb_ref, .ib = ib_ref, .index_count = mb->icount }
-                                    };
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    Ok(vb_owner, vb_ref) = gpu_create_vertex_buffer(dev, vb_size) else {
+        case Error(msg): return Error { .msg = msg };
+    };
+    defer(dvb) gpu_release_buffer(dev, vb_owner);
+
+    Ok(ib_owner, ib_ref) = gpu_create_index_buffer(dev, ib_size) else {
+        case Error(msg): return Error { .msg = msg };
+    };
+    defer(dib) gpu_release_buffer(dev, ib_owner);
+
+    const []uint8_t vb_span = span_from((const uint8_t *)mb->verts, (size_t)vb_size);
+    Ok() = gpu_upload_buffer_bytes(dev, vb_ref, vb_span) else {
+        case Error(msg): return Error { .msg = msg };
+    };
+
+    const []uint8_t ib_span = span_from((const uint8_t *)mb->indices, (size_t)ib_size);
+    Ok() = gpu_upload_buffer_bytes(dev, ib_ref, ib_span) else {
+        case Error(msg): return Error { .msg = msg };
+    };
+
+    cancel(dib);
+    cancel(dvb);
+    return Ok {
+        .owner = GpuMeshOwner { .vb = vb_owner, .ib = ib_owner },
+        .view  = GpuMeshView  { .vb = vb_ref, .ib = ib_ref, .index_count = mb->icount }
+    };
 }
 
 /* =========================================================================
@@ -368,87 +356,51 @@ void destroy_game_meshes(GpuDevice dev, GameMeshesOwner m) {
     gpu_destroy_mesh(dev, m.bullet);
 }
 
-/* Transactional multi-asset loader using defer(dN) + cancel(dN):
- * Zero duplicated error cleanup across all 9 GPU mesh uploads! */
+/* Transactional multi-asset loader using flat destructuring + defer(dN)/cancel(dN):
+ * Zero nesting AND zero duplicated error cleanup across all 9 GPU mesh uploads! */
 linear choice {
     Ok    { GameMeshesOwner owner; GameMeshesView view; };
     Error { const char *msg; };
 }
 build_all_game_meshes(GpuDevice dev, float half_w, float half_h) {
-    mesh_upload.Result r0 = build_mesh_arena(dev, half_w, half_h);
-    switch (r0) {
-        case Error(msg): return Error { .msg = msg };
-        case Ok(o0, v0): {
-            defer(d0) gpu_destroy_mesh(dev, o0);
-            mesh_upload.Result r1 = build_mesh_player(dev);
-            switch (r1) {
-                case Error(msg): return Error { .msg = msg };
-                case Ok(o1, v1): {
-                    defer(d1) gpu_destroy_mesh(dev, o1);
-                    mesh_upload.Result r2 = build_mesh_grunt(dev);
-                    switch (r2) {
-                        case Error(msg): return Error { .msg = msg };
-                        case Ok(o2, v2): {
-                            defer(d2) gpu_destroy_mesh(dev, o2);
-                            mesh_upload.Result r3 = build_mesh_hulk(dev);
-                            switch (r3) {
-                                case Error(msg): return Error { .msg = msg };
-                                case Ok(o3, v3): {
-                                    defer(d3) gpu_destroy_mesh(dev, o3);
-                                    mesh_upload.Result r4 = build_mesh_electrode(dev);
-                                    switch (r4) {
-                                        case Error(msg): return Error { .msg = msg };
-                                        case Ok(o4, v4): {
-                                            defer(d4) gpu_destroy_mesh(dev, o4);
-                                            mesh_upload.Result r5 = build_mesh_spheroid(dev);
-                                            switch (r5) {
-                                                case Error(msg): return Error { .msg = msg };
-                                                case Ok(o5, v5): {
-                                                    defer(d5) gpu_destroy_mesh(dev, o5);
-                                                    mesh_upload.Result r6 = build_mesh_enforcer(dev);
-                                                    switch (r6) {
-                                                        case Error(msg): return Error { .msg = msg };
-                                                        case Ok(o6, v6): {
-                                                            defer(d6) gpu_destroy_mesh(dev, o6);
-                                                            mesh_upload.Result r7 = build_mesh_human(dev);
-                                                            switch (r7) {
-                                                                case Error(msg): return Error { .msg = msg };
-                                                                case Ok(o7, v7): {
-                                                                    defer(d7) gpu_destroy_mesh(dev, o7);
-                                                                    mesh_upload.Result r8 = build_mesh_bullet(dev);
-                                                                    switch (r8) {
-                                                                        case Error(msg): return Error { .msg = msg };
-                                                                        case Ok(o8, v8): {
-                                                                            cancel(d7); cancel(d6); cancel(d5); cancel(d4);
-                                                                            cancel(d3); cancel(d2); cancel(d1); cancel(d0);
-                                                                            return Ok {
-                                                                                .owner = GameMeshesOwner {
-                                                                                    .arena = o0, .player = o1, .grunt = o2,
-                                                                                    .hulk = o3, .electrode = o4, .spheroid = o5,
-                                                                                    .enforcer = o6, .human = o7, .bullet = o8
-                                                                                },
-                                                                                .view = GameMeshesView {
-                                                                                    .arena = v0, .player = v1, .grunt = v2,
-                                                                                    .hulk = v3, .electrode = v4, .spheroid = v5,
-                                                                                    .enforcer = v6, .human = v7, .bullet = v8
-                                                                                }
-                                                                            };
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
+    Ok(o0, v0) = build_mesh_arena(dev, half_w, half_h) else { case Error(msg): return Error { .msg = msg }; };
+    defer(d0) gpu_destroy_mesh(dev, o0);
+
+    Ok(o1, v1) = build_mesh_player(dev)    else { case Error(msg): return Error { .msg = msg }; };
+    defer(d1) gpu_destroy_mesh(dev, o1);
+
+    Ok(o2, v2) = build_mesh_grunt(dev)     else { case Error(msg): return Error { .msg = msg }; };
+    defer(d2) gpu_destroy_mesh(dev, o2);
+
+    Ok(o3, v3) = build_mesh_hulk(dev)      else { case Error(msg): return Error { .msg = msg }; };
+    defer(d3) gpu_destroy_mesh(dev, o3);
+
+    Ok(o4, v4) = build_mesh_electrode(dev) else { case Error(msg): return Error { .msg = msg }; };
+    defer(d4) gpu_destroy_mesh(dev, o4);
+
+    Ok(o5, v5) = build_mesh_spheroid(dev)  else { case Error(msg): return Error { .msg = msg }; };
+    defer(d5) gpu_destroy_mesh(dev, o5);
+
+    Ok(o6, v6) = build_mesh_enforcer(dev)  else { case Error(msg): return Error { .msg = msg }; };
+    defer(d6) gpu_destroy_mesh(dev, o6);
+
+    Ok(o7, v7) = build_mesh_human(dev)     else { case Error(msg): return Error { .msg = msg }; };
+    defer(d7) gpu_destroy_mesh(dev, o7);
+
+    Ok(o8, v8) = build_mesh_bullet(dev)    else { case Error(msg): return Error { .msg = msg }; };
+
+    cancel(d7); cancel(d6); cancel(d5); cancel(d4);
+    cancel(d3); cancel(d2); cancel(d1); cancel(d0);
+    return Ok {
+        .owner = GameMeshesOwner {
+            .arena = o0, .player = o1, .grunt = o2,
+            .hulk = o3, .electrode = o4, .spheroid = o5,
+            .enforcer = o6, .human = o7, .bullet = o8
+        },
+        .view = GameMeshesView {
+            .arena = v0, .player = v1, .grunt = v2,
+            .hulk = v3, .electrode = v4, .spheroid = v5,
+            .enforcer = v6, .human = v7, .bullet = v8
         }
-    }
+    };
 }

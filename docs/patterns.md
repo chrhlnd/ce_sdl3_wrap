@@ -162,10 +162,5 @@ CE tracks each linear field independently via per-field move-out and put-back (`
 
 **Payoff:** Prevents descriptor/memory leaks across early returns and loops, prevents invalid mode operations (e.g., reading a write-only handle), and keeps all `unsafe`/raw C pointer handling isolated in tiny reusable modules.
 
----
-
-## Ergonomics Note for Future CE Review: Initialization `switch` Nesting
-When initializing 8–10 sequential fallible resources in `main()` (or `build_all_game_meshes()`), `defer(dN)` + `cancel(dN)` cleanly eliminates duplicated cleanup code, **but** each fallible `choice` `switch` still adds indentation depth. Factoring sub-groups into `create_renderer_resources(...)` helpers mitigates this today; a future CE language feature (e.g., flat `Ok` destructuring / `else` early-return syntax) would make sequential linear initialization dramatically flatter.
-
 
 

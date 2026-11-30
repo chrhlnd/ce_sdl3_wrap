@@ -170,3 +170,6 @@ Because CE tracks per-field linear ownership, `destroy_game_meshes(GameMeshes m)
   - Implemented `src/game/minimap.ce` (top-right 3×3 sector tactical minimap with live camera viewport rectangle, color-coded entity dots, player heading tick, top-left lives + target-progress HUD, and Follow Mode center reticle).
   - Added `gpu_cmd_upload_dynamic` in `src/sdl3/sdl_gpu.ce` (persistent `GpuTransferBuf<Unmapped, Mapped>` + `GpuCopyPass` -> `GpuRenderPass` sequentially on one `GpuCmdBuf`) and `struct FrameState` per-field linear bundle in `src/game/main.ce`.
   - Added Patterns #12–#13 plus an ergonomics note on sequential initialization `switch` nesting to [patterns.md](file:///E:/projects/ce_sdl3_wrap/docs/patterns.md).
+- **CE Enhancement Verified (`chrhlnd/c_extended#3` — Flat `Variant(x) = expr else { case ... };`)**:
+  - Refactored `main()`, `render_frame()`, `build_all_game_meshes()`, `mesh_upload()`, `gpu_upload_buffer_bytes()`, and `gpu_cmd_upload_dynamic()` to use flat destructuring `else` + `defer`/`cancel`.
+  - Flattened `main()` from 12 levels to 1 and `build_all_game_meshes()` from 9 levels to 1; verified 0-field (`Ok()`), 1-variant (`else {}`), and 3-variant (`Acquired | Minimized | Error`) forms all compile cleanly under GCC 15 `-Wall -Wextra -Werror` and pass `.\build.ps1 -RunSmoke`.
