@@ -11,10 +11,11 @@ extern void *memset(void *p, int v, size_t n);
 extern float atan2f(float y, float x);
 
 enum {
-    MAX_ENEMIES   = 128,
-    MAX_HUMANS    = 24,
-    MAX_BULLETS   = 160,
-    MAX_PARTICLES = 160,
+    MAX_ENEMIES        = 128,
+    MAX_HUMANS         = 24,
+    MAX_BULLETS        = 160,
+    MAX_PLAYER_BULLETS = 10, /* 5 twin volleys active on screen at once */
+    MAX_PARTICLES      = 160,
 
     ENEMY_GRUNT     = 0,
     ENEMY_HULK      = 1,
@@ -25,7 +26,13 @@ enum {
     PLAYER_ALIVE     = 0,
     PLAYER_HIT_PAUSE = 1,
     PLAYER_EXPLODING = 2,
-    PLAYER_REFORMING = 3
+    PLAYER_REFORMING = 3,
+
+    WAVE_ACTIVE      = 0,
+    WAVE_CLEAR_PAUSE = 1,
+    WAVE_FADE_OUT    = 2,
+    WAVE_BLACK_HOLD  = 3,
+    WAVE_FADE_IN     = 4
 };
 
 float world_arena_half_w(void) { return 48.0f; }
@@ -86,6 +93,9 @@ typedef struct WorldState {
     int   next_extra_life;
     int   wave;
     float wave_grace;
+    int   wave_state;
+    float wave_timer;
+    float world_fade;
     int   human_combo;
     int   remaining_targets; /* Grunts + Spheroids + Enforcers */
 
@@ -289,6 +299,9 @@ void world_init(WorldState *w, uint32_t seed) {
     w->game_over = 0;
     w->score = 0;
     w->next_extra_life = 25000;
+    w->wave_state = WAVE_ACTIVE;
+    w->wave_timer = 0.0f;
+    w->world_fade = 1.0f;
     world_start_wave(w, 1);
 }
 
@@ -368,7 +381,16 @@ static void trigger_player_hit(WorldState *w) {
 }
 
 void world_fire_player(WorldState *w, Vec3 aim_dir_xz) {
-    if (w->game_over || w->player_state != PLAYER_ALIVE || w->fire_cd > 0.0f) {
+    if (w->game_over || w->player_state != PLAYER_ALIVE || w->wave_state != WAVE_ACTIVE || w->fire_cd > 0.0f) {
+        return;
+    }
+    int active_player_bullets = 0;
+    for (int i = 0; i < MAX_BULLETS; i = i + 1) {
+        if (w->bullets[i].active && !w->bullets[i].is_enemy) {
+            active_player_bullets = active_player_bullets + 1;
+        }
+    }
+    if (active_player_bullets + 2 > MAX_PLAYER_BULLETS) {
         return;
     }
     Vec3 dir = vec3_norm(vec3_make(aim_dir_xz.x, 0.0f, aim_dir_xz.z));
@@ -420,6 +442,50 @@ void world_update(WorldState *w, Vec3 move_dir_xz, Mat4 view_proj, float dt) {
     }
 
     if (w->game_over) {
+        return;
+    }
+
+    /* Handle 2.5s wave-clear transition:
+     *   0.45s Pause -> 0.65s Fade Out -> 0.70s Black Hold (recenter + spawn) -> 0.70s Fade In */
+    if (w->wave_state != WAVE_ACTIVE) {
+        w->wave_timer = w->wave_timer - dt;
+        if (w->wave_state == WAVE_CLEAR_PAUSE) {
+            w->world_fade = 1.0f;
+            if (w->wave_timer <= 0.0f) {
+                w->wave_state = WAVE_FADE_OUT;
+                w->wave_timer = 0.65f;
+            }
+        } else if (w->wave_state == WAVE_FADE_OUT) {
+            float t = w->wave_timer / 0.65f;
+            if (t < 0.0f) t = 0.0f;
+            if (t > 1.0f) t = 1.0f;
+            w->world_fade = t;
+            if (w->wave_timer <= 0.0f) {
+                /* Everything except player is pure black: silently recenter player & spawn next wave */
+                w->world_fade = 0.0f;
+                w->player_pos = vec3_make(0.0f, 0.0f, 0.0f);
+                memset(w->particles, 0, sizeof(w->particles));
+                world_start_wave(w, w->wave + 1);
+                w->wave_grace = 0.85f;
+                w->wave_state = WAVE_BLACK_HOLD;
+                w->wave_timer = 0.70f;
+            }
+        } else if (w->wave_state == WAVE_BLACK_HOLD) {
+            w->world_fade = 0.0f;
+            if (w->wave_timer <= 0.0f) {
+                w->wave_state = WAVE_FADE_IN;
+                w->wave_timer = 0.70f;
+            }
+        } else if (w->wave_state == WAVE_FADE_IN) {
+            float t = 1.0f - (w->wave_timer / 0.70f);
+            if (t < 0.0f) t = 0.0f;
+            if (t > 1.0f) t = 1.0f;
+            w->world_fade = t;
+            if (w->wave_timer <= 0.0f) {
+                w->world_fade = 1.0f;
+                w->wave_state = WAVE_ACTIVE;
+            }
+        }
         return;
     }
 
@@ -667,7 +733,10 @@ void world_update(WorldState *w, Vec3 move_dir_xz, Mat4 view_proj, float dt) {
     w->remaining_targets = targets_left;
     if (targets_left == 0) {
         add_score(w, 500 * w->wave);
-        world_start_wave(w, w->wave + 1);
+        memset(w->bullets, 0, sizeof(w->bullets));
+        w->wave_state = WAVE_CLEAR_PAUSE;
+        w->wave_timer = 0.45f;
+        w->world_fade = 1.0f;
     }
 }
 

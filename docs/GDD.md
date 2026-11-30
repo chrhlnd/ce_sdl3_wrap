@@ -80,12 +80,15 @@ Because the arena is 9 screens wide (3×3), the 2D minimap is an essential tacti
 
 ## 7. Core Loop, Waves & Scoring
 1. **Wave Start**: Brief 1.5s "WAVE N" grace period while entities materialize; player cannot be hit during grace period.
-2. **Wave Clear**: Triggered once all destructible enemies (Grunts, Spheroids, Enforcers) are destroyed. Remaining Electrodes clear automatically.
+2. **Wave Clear Transition (`2.5s` total)**: Triggered once all destructible enemies (Grunts, Spheroids, Enforcers) are destroyed:
+   - **Pause (`0.45s`)** + **Fade Out (`0.65s`)**: Action freezes and everything except the player fades to pure black with smoothly color-animated `WAVE <X> CLEAR!` text.
+   - **Black Hold (`0.70s`)**: While pure black, the player silently recenters at `(0, 0, 0)` and the next wave spawns with color-animated `WAVE <N>` text.
+   - **Fade In (`0.70s`)**: The new level fades smoothly in while the `WAVE <N>` text fades out, disappearing completely by full fade-in.
 3. **Player Hit / Death Sequence**: Costs 1 life (start with 3 lives) and plays a classic multi-stage Robotron transition:
    - **Impact Pause** (~0.45s): Action freezes while the player flashes red/white so the hit is clearly readable.
    - **Explosion** (~0.90s): Radial 3D cyan/yellow shard burst.
    - **Recenter & Reformation** (~0.95s): Player recenters at `(0, 0, 0)`, bullets clear, nearby enemies are pushed back to a safe radius, and converging cyan shards materialize the player back into play with brief post-reform invulnerability.
-4. **On-Screen Player Bullets**: Player plasma bolts are clipped against the active camera frustum and expire the moment they leave the visible screen — no offscreen kills.
+4. **On-Screen Player Bullets & Active Shot Cap**: Player plasma bolts are clipped against the active camera frustum and expire the moment they leave the visible screen (no offscreen kills), with at most **5 twin volleys (10 bolts)** active at once — rewarding accuracy and close-range hits.
 5. **HUD & Attract Mode**:
    - **Active Play**: Top-center 7-segment arcade point total, top-left life icons & remaining-target bar, and top-right 2D tactical minimap.
    - **Top-10 High Score Attract Screen**: Shown on startup and after running out of lives, overlaid on top of live **1/4-speed auto-play** demo gameplay. Persisted in `%USERPROFILE%\.cerobotron\scores.txt` and seeded with 10 classic fabricated arcade scores (`JAR 45000` down to `ACE 2000`) to beat.

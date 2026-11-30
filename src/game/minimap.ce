@@ -375,13 +375,32 @@ uint32_t minimap_build_overlay(
         float frac = clamp_f((float)world->remaining_targets / max_t, 0.0f, 1.0f);
         ob_add_rect(&ob, hx, by, hx + bar_w * frac, by + bar_h, 0.98f, 0.28f, 0.30f, 0.90f);
 
-        if (cam->mode == 1 && !world->game_over) {
+        if (cam->mode == 1 && !world->game_over && world->wave_state == WAVE_ACTIVE) {
             float cx = screen_w * 0.5f;
             float cy = screen_h * 0.5f;
             ob_add_rect(&ob, cx - 9.0f, cy - 1.0f, cx - 3.0f, cy + 1.0f, 0.30f, 0.95f, 1.00f, 0.75f);
             ob_add_rect(&ob, cx + 3.0f, cy - 1.0f, cx + 9.0f, cy + 1.0f, 0.30f, 0.95f, 1.00f, 0.75f);
             ob_add_rect(&ob, cx - 1.0f, cy - 9.0f, cx + 1.0f, cy - 3.0f, 0.30f, 0.95f, 1.00f, 0.75f);
             ob_add_rect(&ob, cx - 1.0f, cy + 3.0f, cx + 1.0f, cy + 9.0f, 0.30f, 0.95f, 1.00f, 0.75f);
+        }
+
+        /* Smoothly color-animated WAVE banner that fades out by full fade-in */
+        if (world->wave_state != WAVE_ACTIVE) {
+            float phase = elapsed_s * 7.0f;
+            float cr = 0.60f + 0.40f * sinf(phase);
+            float cg = 0.60f + 0.40f * sinf(phase + 2.094f);
+            float cb = 0.60f + 0.40f * sinf(phase + 4.188f);
+            float alpha = (world->wave_state == WAVE_FADE_IN) ? (1.0f - world->world_fade) : 1.0f;
+            if (alpha > 0.01f) {
+                char wbuf[32];
+                if (world->wave_state == WAVE_CLEAR_PAUSE || world->wave_state == WAVE_FADE_OUT) {
+                    snprintf(wbuf, sizeof(wbuf), "WAVE %d CLEAR!", world->wave);
+                    ob_add_text_centered(&ob, wbuf, screen_w * 0.5f, screen_h * 0.34f, 4.2f, cr, cg, cb, alpha);
+                } else {
+                    snprintf(wbuf, sizeof(wbuf), "WAVE %d", world->wave);
+                    ob_add_text_centered(&ob, wbuf, screen_w * 0.5f, screen_h * 0.34f, 4.8f, cr, cg, cb, alpha);
+                }
+            }
         }
     }
 

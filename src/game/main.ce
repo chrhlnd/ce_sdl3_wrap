@@ -154,8 +154,9 @@ render_frame(
                         case Ok(cb3, tb_back): {
                             fs.overlay_tb = tb_back;
 
+                            float wf = world->world_fade;
                             gpu_begin_render_pass_3d.Result rpr =
-                                gpu_begin_render_pass_3d(cb3, tex, fs.depth_ref, 0.03f, 0.04f, 0.07f, 1.0f);
+                                gpu_begin_render_pass_3d(cb3, tex, fs.depth_ref, 0.03f * wf, 0.04f * wf, 0.07f * wf, 1.0f);
                             switch (rpr) {
                                 case Error(cb4, msg):
                                     gpu_cancel_cmd_buf(cb4);
@@ -176,8 +177,11 @@ render_frame(
                                     rp = gpu_rp_push_vertex_uniform(rp, 0, frame_bytes);
 
                                     Vec3 one = vec3_make(1.0f, 1.0f, 1.0f);
-                                    rp = draw_mesh_3d(rp, meshes->arena, mat4_identity(), 1.0f, 1.0f, 1.0f, 0.0f);
+                                    if (wf > 0.005f) {
+                                        rp = draw_mesh_3d(rp, meshes->arena, mat4_identity(), wf, wf, wf, 0.0f);
+                                    }
 
+                                    /* Player always stays fully lit even while the world fades to black */
                                     if (!world->game_over) {
                                         if (world->player_state == PLAYER_HIT_PAUSE) {
                                             int fl = ((int)(elapsed_s * 24.0f) & 1);
@@ -203,51 +207,53 @@ render_frame(
                                         }
                                     }
 
-                                    for (int i = 0; i < MAX_ENEMIES; i = i + 1) {
-                                        if (!world->enemies[i].active) continue;
-                                        const Enemy *e = &world->enemies[i];
-                                        Mat4 emat = mat4_trs(e->pos, e->yaw, one);
-                                        if (e->kind == ENEMY_GRUNT) {
-                                            rp = draw_mesh_3d(rp, meshes->grunt, emat, 1.0f, 1.0f, 1.0f, 0.10f);
-                                        } else if (e->kind == ENEMY_HULK) {
-                                            float fl = (e->flash > 0.0f) ? 0.85f : 0.06f;
-                                            float tr = (e->flash > 0.0f) ? 2.2f : 1.0f;
-                                            rp = draw_mesh_3d(rp, meshes->hulk, emat, tr, tr, tr, fl);
-                                        } else if (e->kind == ENEMY_ELECTRODE) {
-                                            rp = draw_mesh_3d(rp, meshes->electrode, emat, 1.0f, 1.0f, 1.0f, 0.25f);
-                                        } else if (e->kind == ENEMY_SPHEROID) {
-                                            rp = draw_mesh_3d(rp, meshes->spheroid, emat, 1.0f, 1.0f, 1.0f, 0.28f);
-                                        } else {
-                                            rp = draw_mesh_3d(rp, meshes->enforcer, emat, 1.0f, 1.0f, 1.0f, 0.22f);
+                                    if (wf > 0.005f) {
+                                        for (int i = 0; i < MAX_ENEMIES; i = i + 1) {
+                                            if (!world->enemies[i].active) continue;
+                                            const Enemy *e = &world->enemies[i];
+                                            Mat4 emat = mat4_trs(e->pos, e->yaw, one);
+                                            if (e->kind == ENEMY_GRUNT) {
+                                                rp = draw_mesh_3d(rp, meshes->grunt, emat, wf, wf, wf, 0.10f);
+                                            } else if (e->kind == ENEMY_HULK) {
+                                                float fl = (e->flash > 0.0f) ? 0.85f : 0.06f;
+                                                float tr = ((e->flash > 0.0f) ? 2.2f : 1.0f) * wf;
+                                                rp = draw_mesh_3d(rp, meshes->hulk, emat, tr, tr, tr, fl);
+                                            } else if (e->kind == ENEMY_ELECTRODE) {
+                                                rp = draw_mesh_3d(rp, meshes->electrode, emat, wf, wf, wf, 0.25f);
+                                            } else if (e->kind == ENEMY_SPHEROID) {
+                                                rp = draw_mesh_3d(rp, meshes->spheroid, emat, wf, wf, wf, 0.28f);
+                                            } else {
+                                                rp = draw_mesh_3d(rp, meshes->enforcer, emat, wf, wf, wf, 0.22f);
+                                            }
                                         }
-                                    }
 
-                                    for (int i = 0; i < MAX_HUMANS; i = i + 1) {
-                                        if (!world->humans[i].active) continue;
-                                        Mat4 hmat = mat4_trs(world->humans[i].pos, 0.0f, one);
-                                        rp = draw_mesh_3d(rp, meshes->human, hmat, 1.0f, 1.0f, 1.0f, 0.12f);
-                                    }
-
-                                    for (int i = 0; i < MAX_BULLETS; i = i + 1) {
-                                        if (!world->bullets[i].active) continue;
-                                        const Bullet *b = &world->bullets[i];
-                                        if (b->is_enemy) {
-                                            Mat4 bmat = mat4_trs(b->pos, elapsed_s * 10.0f, vec3_make(1.4f, 1.4f, 0.7f));
-                                            rp = draw_mesh_3d(rp, meshes->bullet, bmat, 1.0f, 0.92f, 0.15f, 0.90f);
-                                        } else {
-                                            Mat4 bmat = mat4_trs(b->pos, b->yaw, vec3_make(1.0f, 1.0f, 1.4f));
-                                            rp = draw_mesh_3d(rp, meshes->bullet, bmat, 0.35f, 0.95f, 1.0f, 0.95f);
+                                        for (int i = 0; i < MAX_HUMANS; i = i + 1) {
+                                            if (!world->humans[i].active) continue;
+                                            Mat4 hmat = mat4_trs(world->humans[i].pos, 0.0f, one);
+                                            rp = draw_mesh_3d(rp, meshes->human, hmat, wf, wf, wf, 0.12f);
                                         }
-                                    }
 
-                                    for (int i = 0; i < MAX_PARTICLES; i = i + 1) {
-                                        if (!world->particles[i].active) continue;
-                                        const Particle *p = &world->particles[i];
-                                        float t = (p->max_life > 0.0f) ? (p->life / p->max_life) : 0.0f;
-                                        float s = p->scale * t;
-                                        if (s < 0.05f) continue;
-                                        Mat4 pmat = mat4_trs(vec3_make(p->pos.x, p->pos.y - 0.85f * s, p->pos.z), elapsed_s * 8.0f + (float)i, vec3_make(s, s, s * 0.45f));
-                                        rp = draw_mesh_3d(rp, meshes->bullet, pmat, p->r, p->g, p->b, 0.85f);
+                                        for (int i = 0; i < MAX_BULLETS; i = i + 1) {
+                                            if (!world->bullets[i].active) continue;
+                                            const Bullet *b = &world->bullets[i];
+                                            if (b->is_enemy) {
+                                                Mat4 bmat = mat4_trs(b->pos, elapsed_s * 10.0f, vec3_make(1.4f, 1.4f, 0.7f));
+                                                rp = draw_mesh_3d(rp, meshes->bullet, bmat, 1.0f * wf, 0.92f * wf, 0.15f * wf, 0.90f);
+                                            } else {
+                                                Mat4 bmat = mat4_trs(b->pos, b->yaw, vec3_make(1.0f, 1.0f, 1.4f));
+                                                rp = draw_mesh_3d(rp, meshes->bullet, bmat, 0.35f * wf, 0.95f * wf, 1.0f * wf, 0.95f);
+                                            }
+                                        }
+
+                                        for (int i = 0; i < MAX_PARTICLES; i = i + 1) {
+                                            if (!world->particles[i].active) continue;
+                                            const Particle *p = &world->particles[i];
+                                            float t = (p->max_life > 0.0f) ? (p->life / p->max_life) : 0.0f;
+                                            float s = p->scale * t;
+                                            if (s < 0.05f) continue;
+                                            Mat4 pmat = mat4_trs(vec3_make(p->pos.x, p->pos.y - 0.85f * s, p->pos.z), elapsed_s * 8.0f + (float)i, vec3_make(s, s, s * 0.45f));
+                                            rp = draw_mesh_3d(rp, meshes->bullet, pmat, p->r * wf, p->g * wf, p->b * wf, 0.85f);
+                                        }
                                     }
 
                                     /* --- Pass B: 2D Minimap & HUD Overlay --- */
