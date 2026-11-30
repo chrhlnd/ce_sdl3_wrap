@@ -124,28 +124,16 @@ void sdl_destroy_window(SdlWindow<Unclaimed> win) {
     forget(win);
 }
 
-linear choice {
-    Ok { SdlWindow<?s> win; int w; int h; };
-}
-sdl_window_pixel_size(SdlWindow<?s> win) {
-    int w = 0;
-    int h = 0;
-    SDL_GetWindowSizeInPixels(win.ptr, &w, &h);
-    return Ok { .win = win, .w = w, .h = h };
-}
-
-SdlWindow<?s> sdl_set_relative_mouse(SdlWindow<?s> win, bool enabled) {
+void sdl_set_relative_mouse(borrow SdlWindow<_> win, bool enabled) {
     SDL_SetWindowRelativeMouseMode(win.ptr, enabled);
-    return win;
 }
 
-SdlWindow<?s> sdl_set_window_title(SdlWindow<?s> win, const char *title) {
+void sdl_set_window_title(borrow SdlWindow<_> win, const char *title) {
     SDL_SetWindowTitle(win.ptr, title);
-    return win;
 }
 
 /* =========================================================================
- * Pure Linear GPU Device (Zero Aliasing! Statically Enforced Teardown Order!)
+ * Pure Linear GPU Device (Zero Aliasing! Uses `borrow` for Non-Consuming Calls)
  * ========================================================================= */
 linear struct GpuDevice {
     SDL_GPUDevice *ptr;
@@ -169,53 +157,38 @@ void gpu_destroy_device(GpuDevice dev) {
     forget(dev);
 }
 
-linear choice {
-    Ok { GpuDevice dev; const char *name; };
-}
-gpu_device_driver(GpuDevice dev) {
+const char *gpu_device_driver(borrow GpuDevice dev) {
     const char *name = SDL_GetGPUDeviceDriver(dev.ptr);
-    return Ok { .dev = dev, .name = name ? name : "unknown" };
+    return name ? name : "unknown";
 }
 
 linear choice {
-    Ok    { GpuDevice dev; SdlWindow<Claimed>   win; };
-    Error { GpuDevice dev; SdlWindow<Unclaimed> win; const char *msg; };
+    Ok    { SdlWindow<Claimed>   win; };
+    Error { SdlWindow<Unclaimed> win; const char *msg; };
 }
-gpu_claim_window(GpuDevice dev, SdlWindow<Unclaimed> win) {
+gpu_claim_window(borrow GpuDevice dev, SdlWindow<Unclaimed> win) {
     if (!SDL_ClaimWindowForGPUDevice(dev.ptr, win.ptr)) {
-        return Error { .dev = dev, .win = win, .msg = SDL_GetError() };
+        return Error { .win = win, .msg = SDL_GetError() };
     }
-    return Ok { .dev = dev, .win = transition(win, SdlWindow<Claimed>) };
+    return Ok { .win = transition(win, SdlWindow<Claimed>) };
 }
 
-linear choice {
-    Ok { GpuDevice dev; SdlWindow<Unclaimed> win; };
-}
-gpu_release_window(GpuDevice dev, SdlWindow<Claimed> win) {
+SdlWindow<Unclaimed> gpu_release_window(borrow GpuDevice dev, SdlWindow<Claimed> win) {
     SDL_ReleaseWindowFromGPUDevice(dev.ptr, win.ptr);
-    return Ok { .dev = dev, .win = transition(win, SdlWindow<Unclaimed>) };
+    return transition(win, SdlWindow<Unclaimed>);
 }
 
-linear choice {
-    Ok { GpuDevice dev; SdlWindow<Claimed> win; SDL_GPUTextureFormat fmt; };
-}
-gpu_swapchain_format(GpuDevice dev, SdlWindow<Claimed> win) {
-    SDL_GPUTextureFormat fmt = SDL_GetGPUSwapchainTextureFormat(dev.ptr, win.ptr);
-    return Ok { .dev = dev, .win = win, .fmt = fmt };
+SDL_GPUTextureFormat gpu_swapchain_format(borrow GpuDevice dev, borrow SdlWindow<Claimed> win) {
+    return SDL_GetGPUSwapchainTextureFormat(dev.ptr, win.ptr);
 }
 
 /* =========================================================================
- * Linear GPU Resources + Lightweight Draw Refs
+ * Pure Linear GPU Resources (ZERO *Ref Aliasing — Bound/Uploaded via `borrow`!)
  * ========================================================================= */
 linear struct GpuBuffer {
     SDL_GPUBuffer *ptr;
     uint32_t size;
 };
-
-typedef struct GpuBufferRef {
-    SDL_GPUBuffer *ptr;
-    uint32_t size;
-} GpuBufferRef;
 
 linear struct GpuTexture {
     SDL_GPUTexture *ptr;
@@ -223,11 +196,13 @@ linear struct GpuTexture {
     uint32_t h;
 };
 
-typedef struct GpuTextureRef {
-    SDL_GPUTexture *ptr;
-    uint32_t w;
-    uint32_t h;
-} GpuTextureRef;
+uint32_t gpu_texture_width(borrow GpuTexture tex) {
+    return tex.w;
+}
+
+uint32_t gpu_texture_height(borrow GpuTexture tex) {
+    return tex.h;
+}
 
 linear struct GpuShader {
     SDL_GPUShader *ptr;
@@ -236,10 +211,6 @@ linear struct GpuShader {
 linear struct GpuPipeline {
     SDL_GPUGraphicsPipeline *ptr;
 };
-
-typedef struct GpuPipelineRef {
-    SDL_GPUGraphicsPipeline *ptr;
-} GpuPipelineRef;
 
 linear struct GpuTransferBuf<Unmapped, Mapped> {
     SDL_GPUTransferBuffer *ptr;
@@ -270,15 +241,15 @@ linear struct GpuCopyPass {
 };
 
 linear choice {
-    Ok    { GpuDevice dev; GpuCmdBuf cb; };
-    Error { GpuDevice dev; const char *msg; };
+    Ok    { GpuCmdBuf cb; };
+    Error { const char *msg; };
 }
-gpu_acquire_cmd_buf(GpuDevice dev) {
+gpu_acquire_cmd_buf(borrow GpuDevice dev) {
     SDL_GPUCommandBuffer *cb = SDL_AcquireGPUCommandBuffer(dev.ptr);
     if (cb == NULL) {
-        return Error { .dev = dev, .msg = SDL_GetError() };
+        return Error { .msg = SDL_GetError() };
     }
-    return Ok { .dev = dev, .cb = GpuCmdBuf { .ptr = cb } };
+    return Ok { .cb = GpuCmdBuf { .ptr = cb } };
 }
 
 choice {
@@ -300,23 +271,22 @@ void gpu_cancel_cmd_buf(GpuCmdBuf cb) {
 }
 
 linear choice {
-    Acquired  { GpuCmdBuf cb; SdlWindow<Claimed> win; GpuSwapchainTex tex; };
-    Minimized { GpuCmdBuf cb; SdlWindow<Claimed> win; };
-    Error     { GpuCmdBuf cb; SdlWindow<Claimed> win; const char *msg; };
+    Acquired  { GpuCmdBuf cb; GpuSwapchainTex tex; };
+    Minimized { GpuCmdBuf cb; };
+    Error     { GpuCmdBuf cb; const char *msg; };
 }
-gpu_acquire_swapchain(GpuCmdBuf cb, SdlWindow<Claimed> win) {
+gpu_acquire_swapchain(GpuCmdBuf cb, borrow SdlWindow<Claimed> win) {
     SDL_GPUTexture *tex = NULL;
     uint32_t w = 0;
     uint32_t h = 0;
     if (!SDL_WaitAndAcquireGPUSwapchainTexture(cb.ptr, win.ptr, &tex, &w, &h)) {
-        return Error { .cb = cb, .win = win, .msg = SDL_GetError() };
+        return Error { .cb = cb, .msg = SDL_GetError() };
     }
     if (tex == NULL) {
-        return Minimized { .cb = cb, .win = win };
+        return Minimized { .cb = cb };
     }
     return Acquired {
         .cb  = cb,
-        .win = win,
         .tex = GpuSwapchainTex { .ptr = tex, .w = w, .h = h }
     };
 }
@@ -328,7 +298,7 @@ linear choice {
 gpu_begin_render_pass_3d(
     GpuCmdBuf cb,
     GpuSwapchainTex tex,
-    GpuTextureRef depth,
+    borrow GpuTexture depth,
     float r, float g, float b, float a
 ) {
     SDL_GPUColorTargetInfo color;
@@ -367,98 +337,83 @@ GpuCmdBuf gpu_end_render_pass(GpuRenderPass rp) {
 }
 
 /* =========================================================================
- * Render Pass Draw Commands (Pure Consume-and-Return on GpuRenderPass)
+ * Render Pass Draw Commands (Pure `borrow` on Pipeline & Buffers!)
  * ========================================================================= */
-GpuRenderPass gpu_rp_bind_pipeline(GpuRenderPass rp, GpuPipelineRef pipe) {
+void gpu_rp_bind_pipeline(borrow GpuRenderPass rp, borrow GpuPipeline pipe) {
     SDL_BindGPUGraphicsPipeline(rp.rp_ptr, pipe.ptr);
-    return rp;
 }
 
-GpuRenderPass gpu_rp_bind_vertex_buffer(GpuRenderPass rp, uint32_t slot, GpuBufferRef buf, uint32_t offset) {
+void gpu_rp_bind_vertex_buffer(borrow GpuRenderPass rp, uint32_t slot, borrow GpuBuffer buf, uint32_t offset) {
     SDL_GPUBufferBinding bind;
     bind.buffer = buf.ptr;
     bind.offset = offset;
     SDL_BindGPUVertexBuffers(rp.rp_ptr, slot, &bind, 1);
-    return rp;
 }
 
-GpuRenderPass gpu_rp_bind_index_buffer_u16(GpuRenderPass rp, GpuBufferRef buf, uint32_t offset) {
+void gpu_rp_bind_index_buffer_u16(borrow GpuRenderPass rp, borrow GpuBuffer buf, uint32_t offset) {
     SDL_GPUBufferBinding bind;
     bind.buffer = buf.ptr;
     bind.offset = offset;
     SDL_BindGPUIndexBuffer(rp.rp_ptr, &bind, SDL_GPU_INDEXELEMENTSIZE_16BIT);
-    return rp;
 }
 
-GpuRenderPass gpu_rp_push_vertex_uniform(GpuRenderPass rp, uint32_t slot, const []uint8_t data) {
+void gpu_rp_push_vertex_uniform(borrow GpuRenderPass rp, uint32_t slot, const []uint8_t data) {
     SDL_PushGPUVertexUniformData(rp.cb_ptr, slot, data.ptr, (uint32_t)data.len);
-    return rp;
 }
 
-GpuRenderPass gpu_rp_draw_indexed(GpuRenderPass rp, uint32_t index_count) {
+void gpu_rp_draw_indexed(borrow GpuRenderPass rp, uint32_t index_count) {
     SDL_DrawGPUIndexedPrimitives(rp.rp_ptr, index_count, 1, 0, 0, 0);
-    return rp;
 }
 
-GpuRenderPass gpu_rp_draw_primitives(GpuRenderPass rp, uint32_t vertex_count) {
+void gpu_rp_draw_primitives(borrow GpuRenderPass rp, uint32_t vertex_count) {
     SDL_DrawGPUPrimitives(rp.rp_ptr, vertex_count, 1, 0, 0);
-    return rp;
 }
 
 /* =========================================================================
- * Buffers, Depth Textures, Shaders & Pipelines (Pure Linear GpuDevice)
+ * Buffers, Depth Textures, Shaders & Pipelines (Zero Aliasing!)
  * ========================================================================= */
 linear choice {
-    Ok    { GpuDevice dev; GpuBuffer owner; GpuBufferRef ref; };
-    Error { GpuDevice dev; const char *msg; };
+    Ok    { GpuBuffer buf; };
+    Error { const char *msg; };
 }
-gpu_create_vertex_buffer(GpuDevice dev, uint32_t size) {
+gpu_create_vertex_buffer(borrow GpuDevice dev, uint32_t size) {
     SDL_GPUBufferCreateInfo info;
     memset(&info, 0, sizeof(SDL_GPUBufferCreateInfo));
     info.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
     info.size = size;
     SDL_GPUBuffer *b = SDL_CreateGPUBuffer(dev.ptr, &info);
     if (b == NULL) {
-        return Error { .dev = dev, .msg = SDL_GetError() };
+        return Error { .msg = SDL_GetError() };
     }
-    return Ok {
-        .dev   = dev,
-        .owner = GpuBuffer    { .ptr = b, .size = size },
-        .ref   = GpuBufferRef { .ptr = b, .size = size }
-    };
+    return Ok { .buf = GpuBuffer { .ptr = b, .size = size } };
 }
 
 linear choice {
-    Ok    { GpuDevice dev; GpuBuffer owner; GpuBufferRef ref; };
-    Error { GpuDevice dev; const char *msg; };
+    Ok    { GpuBuffer buf; };
+    Error { const char *msg; };
 }
-gpu_create_index_buffer(GpuDevice dev, uint32_t size) {
+gpu_create_index_buffer(borrow GpuDevice dev, uint32_t size) {
     SDL_GPUBufferCreateInfo info;
     memset(&info, 0, sizeof(SDL_GPUBufferCreateInfo));
     info.usage = SDL_GPU_BUFFERUSAGE_INDEX;
     info.size = size;
     SDL_GPUBuffer *b = SDL_CreateGPUBuffer(dev.ptr, &info);
     if (b == NULL) {
-        return Error { .dev = dev, .msg = SDL_GetError() };
+        return Error { .msg = SDL_GetError() };
     }
-    return Ok {
-        .dev   = dev,
-        .owner = GpuBuffer    { .ptr = b, .size = size },
-        .ref   = GpuBufferRef { .ptr = b, .size = size }
-    };
+    return Ok { .buf = GpuBuffer { .ptr = b, .size = size } };
 }
 
-GpuDevice gpu_release_buffer(GpuDevice dev, GpuBuffer buf) {
+void gpu_release_buffer(borrow GpuDevice dev, GpuBuffer buf) {
     SDL_ReleaseGPUBuffer(dev.ptr, buf.ptr);
     forget(buf);
-    return dev;
 }
 
 linear choice {
-    Ok    { GpuDevice dev; GpuTexture owner; GpuTextureRef ref; };
-    Error { GpuDevice dev; const char *msg; };
+    Ok    { GpuTexture tex; };
+    Error { const char *msg; };
 }
-gpu_create_depth_texture(GpuDevice dev, uint32_t w, uint32_t h) {
+gpu_create_depth_texture(borrow GpuDevice dev, uint32_t w, uint32_t h) {
     SDL_GPUTextureCreateInfo info;
     memset(&info, 0, sizeof(SDL_GPUTextureCreateInfo));
     info.type = SDL_GPU_TEXTURETYPE_2D;
@@ -470,26 +425,21 @@ gpu_create_depth_texture(GpuDevice dev, uint32_t w, uint32_t h) {
     info.num_levels = 1;
     SDL_GPUTexture *t = SDL_CreateGPUTexture(dev.ptr, &info);
     if (t == NULL) {
-        return Error { .dev = dev, .msg = SDL_GetError() };
+        return Error { .msg = SDL_GetError() };
     }
-    return Ok {
-        .dev   = dev,
-        .owner = GpuTexture    { .ptr = t, .w = w, .h = h },
-        .ref   = GpuTextureRef { .ptr = t, .w = w, .h = h }
-    };
+    return Ok { .tex = GpuTexture { .ptr = t, .w = w, .h = h } };
 }
 
-GpuDevice gpu_release_texture(GpuDevice dev, GpuTexture tex) {
+void gpu_release_texture(borrow GpuDevice dev, GpuTexture tex) {
     SDL_ReleaseGPUTexture(dev.ptr, tex.ptr);
     forget(tex);
-    return dev;
 }
 
 linear choice {
-    Ok    { GpuDevice dev; GpuShader shader; };
-    Error { GpuDevice dev; const char *msg; };
+    Ok    { GpuShader shader; };
+    Error { const char *msg; };
 }
-gpu_create_shader_dxil(GpuDevice dev, const []uint8_t code, int is_fragment, uint32_t num_uniform_buffers) {
+gpu_create_shader_dxil(borrow GpuDevice dev, const []uint8_t code, int is_fragment, uint32_t num_uniform_buffers) {
     SDL_GPUShaderCreateInfo info;
     memset(&info, 0, sizeof(SDL_GPUShaderCreateInfo));
     info.code = code.ptr;
@@ -500,37 +450,36 @@ gpu_create_shader_dxil(GpuDevice dev, const []uint8_t code, int is_fragment, uin
     info.num_uniform_buffers = num_uniform_buffers;
     SDL_GPUShader *s = SDL_CreateGPUShader(dev.ptr, &info);
     if (s == NULL) {
-        return Error { .dev = dev, .msg = SDL_GetError() };
+        return Error { .msg = SDL_GetError() };
     }
-    return Ok { .dev = dev, .shader = GpuShader { .ptr = s } };
+    return Ok { .shader = GpuShader { .ptr = s } };
 }
 
-GpuDevice gpu_release_shader(GpuDevice dev, GpuShader s) {
+void gpu_release_shader(borrow GpuDevice dev, GpuShader s) {
     SDL_ReleaseGPUShader(dev.ptr, s.ptr);
     forget(s);
-    return dev;
 }
 
 /* 3D Lit Mesh Pipeline: Vertex = { float3 pos; float3 normal; float4 color; } (40 bytes) */
 linear choice {
-    Ok    { GpuDevice dev; GpuPipeline owner; GpuPipelineRef ref; };
-    Error { GpuDevice dev; const char *msg; };
+    Ok    { GpuPipeline pipe; };
+    Error { const char *msg; };
 }
 gpu_create_pipeline_3d(
-    GpuDevice dev,
+    borrow GpuDevice dev,
     SDL_GPUTextureFormat color_fmt,
     const []uint8_t vs_dxil,
     const []uint8_t fs_dxil
 ) {
-    Ok(dev, vs) = gpu_create_shader_dxil(dev, vs_dxil, 0, 2) else {
-        case Error(dev, msg): return Error { .dev = dev, .msg = msg };
+    Ok(vs) = gpu_create_shader_dxil(dev, vs_dxil, 0, 2) else {
+        case Error(msg): return Error { .msg = msg };
     };
-    defer dev = gpu_release_shader(dev, vs);
+    defer gpu_release_shader(dev, vs);
 
-    Ok(dev, fs) = gpu_create_shader_dxil(dev, fs_dxil, 1, 0) else {
-        case Error(dev, msg): defer return Error { .dev = dev, .msg = msg };
+    Ok(fs) = gpu_create_shader_dxil(dev, fs_dxil, 1, 0) else {
+        case Error(msg): return Error { .msg = msg };
     };
-    defer dev = gpu_release_shader(dev, fs);
+    defer gpu_release_shader(dev, fs);
 
     SDL_GPUVertexBufferDescription vb_desc;
     memset(&vb_desc, 0, sizeof(SDL_GPUVertexBufferDescription));
@@ -581,36 +530,31 @@ gpu_create_pipeline_3d(
 
     SDL_GPUGraphicsPipeline *p = SDL_CreateGPUGraphicsPipeline(dev.ptr, &info);
     if (p == NULL) {
-        const char *err = SDL_GetError();
-        defer return Error { .dev = dev, .msg = err };
+        return Error { .msg = SDL_GetError() };
     }
-    defer return Ok {
-        .dev   = dev,
-        .owner = GpuPipeline    { .ptr = p },
-        .ref   = GpuPipelineRef { .ptr = p }
-    };
+    return Ok { .pipe = GpuPipeline { .ptr = p } };
 }
 
 /* 2D Alpha-Blended Overlay Pipeline: Vertex = { float2 pos; float4 color; } (24 bytes) */
 linear choice {
-    Ok    { GpuDevice dev; GpuPipeline owner; GpuPipelineRef ref; };
-    Error { GpuDevice dev; const char *msg; };
+    Ok    { GpuPipeline pipe; };
+    Error { const char *msg; };
 }
 gpu_create_pipeline_2d(
-    GpuDevice dev,
+    borrow GpuDevice dev,
     SDL_GPUTextureFormat color_fmt,
     const []uint8_t vs_dxil,
     const []uint8_t fs_dxil
 ) {
-    Ok(dev, vs) = gpu_create_shader_dxil(dev, vs_dxil, 0, 1) else {
-        case Error(dev, msg): return Error { .dev = dev, .msg = msg };
+    Ok(vs) = gpu_create_shader_dxil(dev, vs_dxil, 0, 1) else {
+        case Error(msg): return Error { .msg = msg };
     };
-    defer dev = gpu_release_shader(dev, vs);
+    defer gpu_release_shader(dev, vs);
 
-    Ok(dev, fs) = gpu_create_shader_dxil(dev, fs_dxil, 1, 0) else {
-        case Error(dev, msg): defer return Error { .dev = dev, .msg = msg };
+    Ok(fs) = gpu_create_shader_dxil(dev, fs_dxil, 1, 0) else {
+        case Error(msg): return Error { .msg = msg };
     };
-    defer dev = gpu_release_shader(dev, fs);
+    defer gpu_release_shader(dev, fs);
 
     SDL_GPUVertexBufferDescription vb_desc;
     memset(&vb_desc, 0, sizeof(SDL_GPUVertexBufferDescription));
@@ -661,70 +605,59 @@ gpu_create_pipeline_2d(
 
     SDL_GPUGraphicsPipeline *p = SDL_CreateGPUGraphicsPipeline(dev.ptr, &info);
     if (p == NULL) {
-        const char *err = SDL_GetError();
-        defer return Error { .dev = dev, .msg = err };
+        return Error { .msg = SDL_GetError() };
     }
-    defer return Ok {
-        .dev   = dev,
-        .owner = GpuPipeline    { .ptr = p },
-        .ref   = GpuPipelineRef { .ptr = p }
-    };
+    return Ok { .pipe = GpuPipeline { .ptr = p } };
 }
 
-GpuDevice gpu_release_pipeline(GpuDevice dev, GpuPipeline pipe) {
+void gpu_release_pipeline(borrow GpuDevice dev, GpuPipeline pipe) {
     SDL_ReleaseGPUGraphicsPipeline(dev.ptr, pipe.ptr);
     forget(pipe);
-    return dev;
 }
 
 /* =========================================================================
  * Transfer Buffers (Unmapped <-> Mapped) & Copy Pass Upload Helpers
  * ========================================================================= */
 linear choice {
-    Ok    { GpuDevice dev; GpuTransferBuf<Unmapped> tb; };
-    Error { GpuDevice dev; const char *msg; };
+    Ok    { GpuTransferBuf<Unmapped> tb; };
+    Error { const char *msg; };
 }
-gpu_create_upload_transfer_buf(GpuDevice dev, uint32_t size) {
+gpu_create_upload_transfer_buf(borrow GpuDevice dev, uint32_t size) {
     SDL_GPUTransferBufferCreateInfo info;
     memset(&info, 0, sizeof(SDL_GPUTransferBufferCreateInfo));
     info.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     info.size = size;
     SDL_GPUTransferBuffer *tb = SDL_CreateGPUTransferBuffer(dev.ptr, &info);
     if (tb == NULL) {
-        return Error { .dev = dev, .msg = SDL_GetError() };
+        return Error { .msg = SDL_GetError() };
     }
-    return Ok { .dev = dev, .tb = GpuTransferBuf<Unmapped>{ .ptr = tb, .size = size } };
+    return Ok { .tb = GpuTransferBuf<Unmapped>{ .ptr = tb, .size = size } };
 }
 
-GpuDevice gpu_release_transfer_buf(GpuDevice dev, GpuTransferBuf<Unmapped> tb) {
+void gpu_release_transfer_buf(borrow GpuDevice dev, GpuTransferBuf<Unmapped> tb) {
     SDL_ReleaseGPUTransferBuffer(dev.ptr, tb.ptr);
     forget(tb);
-    return dev;
 }
 
 linear choice {
-    Ok    { GpuDevice dev; GpuTransferBuf<Mapped>   tb; []uint8_t bytes; };
-    Error { GpuDevice dev; GpuTransferBuf<Unmapped> tb; const char *msg; };
+    Ok    { GpuTransferBuf<Mapped>   tb; []uint8_t bytes; };
+    Error { GpuTransferBuf<Unmapped> tb; const char *msg; };
 }
-gpu_map_transfer_buf(GpuDevice dev, GpuTransferBuf<Unmapped> tb, bool cycle) {
+gpu_map_transfer_buf(borrow GpuDevice dev, GpuTransferBuf<Unmapped> tb, bool cycle) {
     void *p = SDL_MapGPUTransferBuffer(dev.ptr, tb.ptr, cycle);
     if (p == NULL) {
-        return Error { .dev = dev, .tb = tb, .msg = SDL_GetError() };
+        return Error { .tb = tb, .msg = SDL_GetError() };
     }
     uint32_t sz = tb.size;
     return Ok {
-        .dev   = dev,
         .tb    = transition(tb, GpuTransferBuf<Mapped>),
         .bytes = span_from((uint8_t *)p, (size_t)sz)
     };
 }
 
-linear choice {
-    Ok { GpuDevice dev; GpuTransferBuf<Unmapped> tb; };
-}
-gpu_unmap_transfer_buf(GpuDevice dev, GpuTransferBuf<Mapped> tb) {
+GpuTransferBuf<Unmapped> gpu_unmap_transfer_buf(borrow GpuDevice dev, GpuTransferBuf<Mapped> tb) {
     SDL_UnmapGPUTransferBuffer(dev.ptr, tb.ptr);
-    return Ok { .dev = dev, .tb = transition(tb, GpuTransferBuf<Unmapped>) };
+    return transition(tb, GpuTransferBuf<Unmapped>);
 }
 
 linear choice {
@@ -750,32 +683,32 @@ GpuCmdBuf gpu_end_copy_pass(GpuCopyPass cp) {
 
 /* Per-frame dynamic upload inside an existing GpuCmdBuf (before BeginRenderPass) */
 linear choice {
-    Ok    { GpuDevice dev; GpuCmdBuf cb; GpuTransferBuf<Unmapped> tb; };
-    Error { GpuDevice dev; GpuCmdBuf cb; GpuTransferBuf<Unmapped> tb; const char *msg; };
+    Ok    { GpuCmdBuf cb; GpuTransferBuf<Unmapped> tb; };
+    Error { GpuCmdBuf cb; GpuTransferBuf<Unmapped> tb; const char *msg; };
 }
 gpu_cmd_upload_dynamic(
-    GpuDevice dev,
+    borrow GpuDevice dev,
     GpuCmdBuf cb,
     GpuTransferBuf<Unmapped> tb,
-    GpuBufferRef dst,
+    borrow GpuBuffer dst,
     const []uint8_t data
 ) {
     if (data.len == 0) {
-        return Ok { .dev = dev, .cb = cb, .tb = tb };
+        return Ok { .cb = cb, .tb = tb };
     }
     uint32_t sz = (uint32_t)data.len;
     if (sz > tb.size || sz > dst.size) {
-        return Error { .dev = dev, .cb = cb, .tb = tb, .msg = "gpu_cmd_upload_dynamic: data exceeds buffer size" };
+        return Error { .cb = cb, .tb = tb, .msg = "gpu_cmd_upload_dynamic: data exceeds buffer size" };
     }
 
-    Ok(dev, tb, mapped_bytes) = gpu_map_transfer_buf(dev, tb, true) else {
-        case Error(dev, tb, msg): return Error { .dev = dev, .cb = cb, .tb = tb, .msg = msg };
+    Ok(tb, mapped_bytes) = gpu_map_transfer_buf(dev, tb, true) else {
+        case Error(tb, msg): return Error { .cb = cb, .tb = tb, .msg = msg };
     };
     memcpy(mapped_bytes.ptr, data.ptr, data.len);
-    Ok(dev, tb) = gpu_unmap_transfer_buf(dev, tb);
+    tb = gpu_unmap_transfer_buf(dev, tb);
 
     Ok(cp) = gpu_begin_copy_pass(cb) else {
-        case Error(cb, msg): return Error { .dev = dev, .cb = cb, .tb = tb, .msg = msg };
+        case Error(cb, msg): return Error { .cb = cb, .tb = tb, .msg = msg };
     };
 
     SDL_GPUTransferBufferLocation src_loc;
@@ -789,39 +722,39 @@ gpu_cmd_upload_dynamic(
 
     SDL_UploadToGPUBuffer(cp.cp_ptr, &src_loc, &dst_reg, true);
     cb = gpu_end_copy_pass(cp);
-    return Ok { .dev = dev, .cb = cb, .tb = tb };
+    return Ok { .cb = cb, .tb = tb };
 }
 
 /* One-shot safe upload helper: exercises TransferBuf<Unmapped <-> Mapped> + CopyPass */
-linear choice {
-    Ok    { GpuDevice dev; };
-    Error { GpuDevice dev; const char *msg; };
+choice {
+    Ok    {};
+    Error { const char *msg; };
 }
-gpu_upload_buffer_bytes(GpuDevice dev, GpuBufferRef dst, const []uint8_t data) {
+gpu_upload_buffer_bytes(borrow GpuDevice dev, borrow GpuBuffer dst, const []uint8_t data) {
     if (data.len == 0) {
-        return Ok { .dev = dev };
+        return Ok {};
     }
     uint32_t sz = (uint32_t)data.len;
 
-    Ok(dev, tb) = gpu_create_upload_transfer_buf(dev, sz) else {
-        case Error(dev, msg): return Error { .dev = dev, .msg = msg };
+    Ok(tb) = gpu_create_upload_transfer_buf(dev, sz) else {
+        case Error(msg): return Error { .msg = msg };
     };
-    defer dev = gpu_release_transfer_buf(dev, tb);
+    defer gpu_release_transfer_buf(dev, tb);
 
-    Ok(dev, tb, mapped_bytes) = gpu_map_transfer_buf(dev, tb, false) else {
-        case Error(dev, tb, msg): defer return Error { .dev = dev, .msg = msg };
+    Ok(tb, mapped_bytes) = gpu_map_transfer_buf(dev, tb, false) else {
+        case Error(tb, msg): return Error { .msg = msg };
     };
     memcpy(mapped_bytes.ptr, data.ptr, data.len);
-    Ok(dev, tb) = gpu_unmap_transfer_buf(dev, tb);
+    tb = gpu_unmap_transfer_buf(dev, tb);
 
-    Ok(dev, cb) = gpu_acquire_cmd_buf(dev) else {
-        case Error(dev, msg): defer return Error { .dev = dev, .msg = msg };
+    Ok(cb) = gpu_acquire_cmd_buf(dev) else {
+        case Error(msg): return Error { .msg = msg };
     };
 
     Ok(cp) = gpu_begin_copy_pass(cb) else {
         case Error(cb, msg):
             gpu_cancel_cmd_buf(cb);
-            defer return Error { .dev = dev, .msg = msg };
+            return Error { .msg = msg };
     };
 
     SDL_GPUTransferBufferLocation src_loc;
@@ -837,7 +770,7 @@ gpu_upload_buffer_bytes(GpuDevice dev, GpuBufferRef dst, const []uint8_t data) {
     cb = gpu_end_copy_pass(cp);
 
     Ok() = gpu_submit_cmd_buf(cb) else {
-        case Error(msg): defer return Error { .dev = dev, .msg = msg };
+        case Error(msg): return Error { .msg = msg };
     };
-    defer return Ok { .dev = dev };
+    return Ok {};
 }

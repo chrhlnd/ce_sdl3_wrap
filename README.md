@@ -4,7 +4,7 @@ A reusable, zero-cost **SDL3 + SDL3 GPU API** linear-type wrapper written in **[
 
 ## Highlights
 - **Linear SDL3 Wrapper (`src/sdl3/`)**:
-  - Pure linear `SdlCtx`, `SdlWindow<Unclaimed, Claimed>`, `GpuDevice`, and `SdlAudio` (zero `*Owner`/`*Ref` aliasing on parent handles, statically enforced LIFO parent-child teardown order)
+  - 100% pure linear `SdlCtx`, `SdlWindow<Unclaimed, Claimed>`, `GpuDevice`, `GpuBuffer`, `GpuTexture`, `GpuPipeline`, `GpuShader`, and `SdlAudio` using CE's `borrow` parameters (zero `*Owner`/`*Ref`/`*View` aliasing anywhere, statically enforced LIFO teardown order)
   - Pure consume-and-return `GpuCmdBuf` -> `GpuRenderPass` / `GpuCopyPass` -> `GpuCmdBuf`
   - `GpuTransferBuf<Unmapped, Mapped>` returning bounds-checked `[]uint8_t` spans
   - Encapsulated `linear struct File<Read, Write>` with wildcard `file_close(File<_>)` in `src/io/file.ce`

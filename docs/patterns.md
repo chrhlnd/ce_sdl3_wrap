@@ -61,8 +61,8 @@ GpuCmdBuf gpu_end_render_pass(GpuRenderPass rp);
 
 ---
 
-## 5. Owner / View Split — Only for Shared Read-Only Assets
-**Guideline:** Prefer **pure linear consume-and-return + exit-point LIFO `defer`** for parent/session handles (`GpuDevice`, `SdlAudio`) so parent-child teardown order is statically verified with zero aliasing. Reserve the `Owner + Ref` split (`GpuBuffer` + `GpuBufferRef`, `GpuPipeline` + `GpuPipelineRef`) only for **shared read-only assets** bound repeatedly in tight draw loops.
+## 5. Use `borrow` Parameters Instead of Owner / Ref Aliasing
+**Guideline:** Prefer **`borrow` parameters** (`borrow GpuDevice`, `borrow GpuPipeline`, `borrow GpuBuffer`, `borrow GameMeshes`, `borrow SdlAudio`) and **scoped `borrow(owner)` local aliases** over manual `Owner + *Ref` splits. `borrow` gives non-consuming read/bind/draw access to linear handles — including composite structs (`borrow GameMeshes` -> `meshes.grunt`) — while statically guaranteeing the owner is still live at every call site with zero raw-handle aliasing.
 
 ---
 

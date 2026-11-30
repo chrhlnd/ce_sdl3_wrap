@@ -99,9 +99,9 @@ void sdl_audio_destroy(SdlAudio audio) {
     forget(audio);
 }
 
-SdlAudio sdl_audio_play(SdlAudio audio, int kind) {
+void sdl_audio_play(borrow SdlAudio audio, int kind) {
     if (audio.stream == NULL) {
-        return audio;
+        return;
     }
     /* Find free slot, or overwrite the oldest active voice */
     int slot = -1;
@@ -116,7 +116,7 @@ SdlAudio sdl_audio_play(SdlAudio audio, int kind) {
             slot = i;
         }
     }
-    if (slot < 0) return audio;
+    if (slot < 0) return;
 
     SynthVoice *v = &g_voices[slot];
     v->active = 1;
@@ -144,14 +144,13 @@ SdlAudio sdl_audio_play(SdlAudio audio, int kind) {
         /* SFX_UI_TICK */
         v->duration = 0.045f; v->freq_start = 880.0f; v->freq_end = 660.0f; v->amp = 0.18f;
     }
-    return audio;
 }
 
 /* Mix and push small audio chunks to keep SDL3 AudioStream smoothly fed (~45ms buffer).
  * Uses perceptual quadratic gain curve; pass scale=0.12f (~-18.4 dB) for ~1/4 perceived loudness in attract mode. */
-SdlAudio sdl_audio_pump(SdlAudio audio, int volume_pct, float scale) {
+void sdl_audio_pump(borrow SdlAudio audio, int volume_pct, float scale) {
     if (audio.stream == NULL) {
-        return audio;
+        return;
     }
     if (volume_pct < 0) volume_pct = 0;
     if (volume_pct > 100) volume_pct = 100;
@@ -232,5 +231,4 @@ SdlAudio sdl_audio_pump(SdlAudio audio, int volume_pct, float scale) {
         }
         SDL_PutAudioStreamData(audio.stream, g_mix_buf, chunk_bytes);
     }
-    return audio;
 }
