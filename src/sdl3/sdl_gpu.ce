@@ -751,6 +751,58 @@ GpuCmdBuf gpu_end_copy_pass(GpuCopyPass cp) {
     return GpuCmdBuf { .ptr = cb_ptr };
 }
 
+/* Per-frame dynamic upload inside an existing GpuCmdBuf (before BeginRenderPass):
+ * Maps persistent GpuTransferBuf<Unmapped> -> copies bytes -> Unmaps -> CopyPass -> returns CmdBuf + TransferBuf */
+linear choice {
+    Ok    { GpuCmdBuf cb; GpuTransferBuf<Unmapped> tb; };
+    Error { GpuCmdBuf cb; GpuTransferBuf<Unmapped> tb; const char *msg; };
+}
+gpu_cmd_upload_dynamic(
+    GpuDevice dev,
+    GpuCmdBuf cb,
+    GpuTransferBuf<Unmapped> tb,
+    GpuBufferRef dst,
+    const []uint8_t data
+) {
+    if (data.len == 0) {
+        return Ok { .cb = cb, .tb = tb };
+    }
+    uint32_t sz = (uint32_t)data.len;
+    if (sz > tb.size || sz > dst.size) {
+        return Error { .cb = cb, .tb = tb, .msg = "gpu_cmd_upload_dynamic: data exceeds buffer size" };
+    }
+
+    gpu_map_transfer_buf.Result mr = gpu_map_transfer_buf(dev, tb, true);
+    switch (mr) {
+        case Error(tb_back, msg):
+            return Error { .cb = cb, .tb = tb_back, .msg = msg };
+        case Ok(tb_mapped, mapped_bytes): {
+            memcpy(mapped_bytes.ptr, data.ptr, data.len);
+            GpuTransferBuf<Unmapped> tb_unmapped = gpu_unmap_transfer_buf(dev, tb_mapped);
+
+            gpu_begin_copy_pass.Result cpr = gpu_begin_copy_pass(cb);
+            switch (cpr) {
+                case Error(cb_back, msg):
+                    return Error { .cb = cb_back, .tb = tb_unmapped, .msg = msg };
+                case Ok(cp): {
+                    SDL_GPUTransferBufferLocation src_loc;
+                    src_loc.transfer_buffer = tb_unmapped.ptr;
+                    src_loc.offset = 0;
+
+                    SDL_GPUBufferRegion dst_reg;
+                    dst_reg.buffer = dst.ptr;
+                    dst_reg.offset = 0;
+                    dst_reg.size = sz;
+
+                    SDL_UploadToGPUBuffer(cp.cp_ptr, &src_loc, &dst_reg, true);
+                    GpuCmdBuf cb2 = gpu_end_copy_pass(cp);
+                    return Ok { .cb = cb2, .tb = tb_unmapped };
+                }
+            }
+        }
+    }
+}
+
 /* One-shot safe upload helper: exercises TransferBuf<Unmapped <-> Mapped> + CopyPass */
 choice {
     Ok    {};

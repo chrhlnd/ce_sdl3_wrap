@@ -166,3 +166,7 @@ Because CE tracks per-field linear ownership, `destroy_game_meshes(GameMeshes m)
 - **Phase 3 — Verified Working (Full Robotron Gameplay)**:
   - Implemented `src/game/world.ce` (Grunts, indestructible knockback Hulks, Electrodes, Spheroids spawning Enforcers, Humans rescue combo, twin-blaster bolts, Enforcer sparks, 3D burst particles, wave escalation, lives/score/extra-lives, 3/4 view mouse ray-picking via `mat4_inverse`).
   - Added Pattern #11 to [patterns.md](file:///E:/projects/ce_sdl3_wrap/docs/patterns.md): use `enum` rather than `#define` for cross-module integer constants because `ce` exports `enum` declarations into generated `.h` headers while `#define` stays in `.c`.
+- **Phase 4 — Verified Working (2D Minimap & HUD Overlay)**:
+  - Implemented `src/game/minimap.ce` (top-right 3×3 sector tactical minimap with live camera viewport rectangle, color-coded entity dots, player heading tick, top-left lives + target-progress HUD, and Follow Mode center reticle).
+  - Added `gpu_cmd_upload_dynamic` in `src/sdl3/sdl_gpu.ce` (persistent `GpuTransferBuf<Unmapped, Mapped>` + `GpuCopyPass` -> `GpuRenderPass` sequentially on one `GpuCmdBuf`) and `struct FrameState` per-field linear bundle in `src/game/main.ce`.
+  - Added Patterns #12–#13 plus an ergonomics note on sequential initialization `switch` nesting to [patterns.md](file:///E:/projects/ce_sdl3_wrap/docs/patterns.md).

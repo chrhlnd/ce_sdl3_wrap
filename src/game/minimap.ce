@@ -1,0 +1,206 @@
+#include <stdint.h>
+#include <stddef.h>
+#include <math.h>
+
+import "../math/math3d.ce";
+import "camera.ce";
+import "world.ce";
+
+/* Must match shaders/overlay2d.vert.hlsl (24 bytes) */
+typedef struct Vertex2D {
+    float x; float y;
+    float r; float g; float b; float a;
+} Vertex2D;
+
+enum {
+    MAX_OVERLAY_VERTS = 4096
+};
+
+typedef struct OverlayBatch {
+    Vertex2D *verts;
+    uint32_t  count;
+    uint32_t  cap;
+} OverlayBatch;
+
+static Vertex2D g_overlay_verts[MAX_OVERLAY_VERTS];
+
+static void ob_add_rect(OverlayBatch *ob, float x0, float y0, float x1, float y1, float r, float g, float b, float a) {
+    if (ob->count + 6 > ob->cap) {
+        return;
+    }
+    Vertex2D v0; v0.x = x0; v0.y = y0; v0.r = r; v0.g = g; v0.b = b; v0.a = a;
+    Vertex2D v1; v1.x = x1; v1.y = y0; v1.r = r; v1.g = g; v1.b = b; v1.a = a;
+    Vertex2D v2; v2.x = x1; v2.y = y1; v2.r = r; v2.g = g; v2.b = b; v2.a = a;
+    Vertex2D v3; v3.x = x0; v3.y = y1; v3.r = r; v3.g = g; v3.b = b; v3.a = a;
+
+    ob->verts[ob->count]     = v0;
+    ob->verts[ob->count + 1] = v1;
+    ob->verts[ob->count + 2] = v2;
+    ob->verts[ob->count + 3] = v0;
+    ob->verts[ob->count + 4] = v2;
+    ob->verts[ob->count + 5] = v3;
+    ob->count = ob->count + 6;
+}
+
+static void ob_add_outline(OverlayBatch *ob, float x0, float y0, float x1, float y1, float t, float r, float g, float b, float a) {
+    ob_add_rect(ob, x0, y0, x1, y0 + t, r, g, b, a); /* top */
+    ob_add_rect(ob, x0, y1 - t, x1, y1, r, g, b, a); /* bottom */
+    ob_add_rect(ob, x0, y0, x0 + t, y1, r, g, b, a); /* left */
+    ob_add_rect(ob, x1 - t, y0, x1, y1, r, g, b, a); /* right */
+}
+
+static void ob_add_dot(OverlayBatch *ob, float cx, float cy, float half_sz, float r, float g, float b, float a) {
+    ob_add_rect(ob, cx - half_sz, cy - half_sz, cx + half_sz, cy + half_sz, r, g, b, a);
+}
+
+static float clamp_f(float v, float lo, float hi) {
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+uint32_t minimap_max_vertex_bytes(void) {
+    return (uint32_t)(MAX_OVERLAY_VERTS * sizeof(Vertex2D));
+}
+
+/* Builds the 2D minimap + HUD + Follow crosshair into g_overlay_verts.
+ * Returns vertex count; call minimap_vertex_bytes(count) for the upload span. */
+uint32_t minimap_build_overlay(
+    const WorldState *world,
+    const CameraState *cam,
+    float screen_w,
+    float screen_h,
+    float elapsed_s
+) {
+    OverlayBatch ob;
+    ob.verts = g_overlay_verts;
+    ob.count = 0;
+    ob.cap = MAX_OVERLAY_VERTS;
+
+    float half_w = world_arena_half_w();
+    float half_h = world_arena_half_h();
+
+    /* =====================================================================
+     * 1. Top-Right 2D Tactical Minimap (9-screen / 3x3 sector view)
+     * ===================================================================== */
+    float map_w = screen_w * 0.22f;
+    if (map_w < 200.0f) map_w = 200.0f;
+    if (map_w > 340.0f) map_w = 340.0f;
+    float map_h = map_w * (half_h / half_w); /* exact 16:9 arena aspect */
+
+    float pad = 18.0f;
+    float mx0 = screen_w - pad - map_w;
+    float my0 = pad;
+    float mx1 = mx0 + map_w;
+    float my1 = my0 + map_h;
+
+    /* Dark translucent backdrop + crisp cyan border */
+    ob_add_rect(&ob, mx0 - 3.0f, my0 - 3.0f, mx1 + 3.0f, my1 + 3.0f, 0.02f, 0.03f, 0.06f, 0.84f);
+    ob_add_outline(&ob, mx0 - 3.0f, my0 - 3.0f, mx1 + 3.0f, my1 + 3.0f, 2.0f, 0.20f, 0.78f, 0.95f, 0.90f);
+
+    /* 3x3 Sector Grid Dividers */
+    float sx1 = mx0 + map_w * (1.0f / 3.0f);
+    float sx2 = mx0 + map_w * (2.0f / 3.0f);
+    float sy1 = my0 + map_h * (1.0f / 3.0f);
+    float sy2 = my0 + map_h * (2.0f / 3.0f);
+    ob_add_rect(&ob, sx1 - 0.5f, my0, sx1 + 0.5f, my1, 0.22f, 0.55f, 0.80f, 0.40f);
+    ob_add_rect(&ob, sx2 - 0.5f, my0, sx2 + 0.5f, my1, 0.22f, 0.55f, 0.80f, 0.40f);
+    ob_add_rect(&ob, mx0, sy1 - 0.5f, mx1, sy1 + 0.5f, 0.22f, 0.55f, 0.80f, 0.40f);
+    ob_add_rect(&ob, mx0, sy2 - 0.5f, mx1, sy2 + 0.5f, 0.22f, 0.55f, 0.80f, 0.40f);
+
+    /* Live Camera Viewport Rectangle */
+    float vx0 = mx0 + ((clamp_f(cam->focus.x - cam->view_half_w, -half_w, half_w) + half_w) / (2.0f * half_w)) * map_w;
+    float vx1 = mx0 + ((clamp_f(cam->focus.x + cam->view_half_w, -half_w, half_w) + half_w) / (2.0f * half_w)) * map_w;
+    float vy0 = my0 + ((clamp_f(cam->focus.z - cam->view_half_h, -half_h, half_h) + half_h) / (2.0f * half_h)) * map_h;
+    float vy1 = my0 + ((clamp_f(cam->focus.z + cam->view_half_h, -half_h, half_h) + half_h) / (2.0f * half_h)) * map_h;
+    ob_add_outline(&ob, vx0, vy0, vx1, vy1, 1.5f, 0.85f, 0.95f, 1.00f, 0.65f);
+
+    /* Entities on minimap */
+    for (int i = 0; i < MAX_ENEMIES; i = i + 1) {
+        if (!world->enemies[i].active) continue;
+        const Enemy *e = &world->enemies[i];
+        float px = mx0 + ((e->pos.x + half_w) / (2.0f * half_w)) * map_w;
+        float py = my0 + ((e->pos.z + half_h) / (2.0f * half_h)) * map_h;
+
+        if (e->kind == ENEMY_ELECTRODE) {
+            ob_add_dot(&ob, px, py, 1.6f, 1.00f, 0.58f, 0.12f, 0.85f);
+        } else if (e->kind == ENEMY_GRUNT) {
+            ob_add_dot(&ob, px, py, 2.2f, 1.00f, 0.22f, 0.22f, 0.95f);
+        } else if (e->kind == ENEMY_HULK) {
+            ob_add_dot(&ob, px, py, 3.2f, 0.22f, 0.92f, 0.35f, 1.00f);
+        } else if (e->kind == ENEMY_SPHEROID) {
+            ob_add_dot(&ob, px, py, 2.8f, 0.98f, 0.22f, 0.92f, 1.00f);
+        } else {
+            /* ENEMY_ENFORCER */
+            ob_add_dot(&ob, px, py, 2.2f, 1.00f, 0.94f, 0.20f, 1.00f);
+        }
+    }
+
+    /* Humans on minimap */
+    for (int i = 0; i < MAX_HUMANS; i = i + 1) {
+        if (!world->humans[i].active) continue;
+        float px = mx0 + ((world->humans[i].pos.x + half_w) / (2.0f * half_w)) * map_w;
+        float py = my0 + ((world->humans[i].pos.z + half_h) / (2.0f * half_h)) * map_h;
+        ob_add_dot(&ob, px, py, 2.2f, 0.35f, 0.82f, 1.00f, 0.95f);
+    }
+
+    /* Player pulsing marker + forward heading tick */
+    if (!world->game_over) {
+        float px = mx0 + ((world->player_pos.x + half_w) / (2.0f * half_w)) * map_w;
+        float py = my0 + ((world->player_pos.z + half_h) / (2.0f * half_h)) * map_h;
+        float pulse = 2.8f + 0.8f * sinf(elapsed_s * 8.0f);
+        ob_add_dot(&ob, px, py, pulse, 1.00f, 1.00f, 1.00f, 1.00f);
+        ob_add_dot(&ob, px, py, 1.8f, 0.15f, 0.95f, 1.00f, 1.00f);
+
+        /* Forward heading indicator */
+        float fx = -sinf(world->player_yaw);
+        float fz = -cosf(world->player_yaw);
+        ob_add_dot(&ob, px + fx * 6.0f, py + fz * 6.0f, 1.4f, 0.25f, 1.00f, 1.00f, 0.95f);
+    }
+
+    /* =====================================================================
+     * 2. Top-Left Minimal HUD (Lives + Wave Grace / Game Over Banner)
+     * ===================================================================== */
+    float hx = 18.0f;
+    float hy = 18.0f;
+    int shown_lives = world->lives;
+    if (shown_lives > 8) shown_lives = 8;
+    for (int i = 0; i < shown_lives; i = i + 1) {
+        float lx = hx + (float)i * 22.0f;
+        ob_add_rect(&ob, lx, hy, lx + 14.0f, hy + 14.0f, 0.15f, 0.88f, 1.00f, 0.92f);
+        ob_add_rect(&ob, lx + 4.0f, hy + 4.0f, lx + 10.0f, hy + 10.0f, 0.95f, 0.98f, 1.00f, 0.95f);
+    }
+
+    /* Remaining targets bar beneath lives */
+    float bar_w = 140.0f;
+    float bar_h = 6.0f;
+    float by = hy + 22.0f;
+    ob_add_rect(&ob, hx, by, hx + bar_w, by + bar_h, 0.10f, 0.14f, 0.22f, 0.75f);
+    float max_t = (float)(14 + world->wave * 6);
+    float frac = clamp_f((float)world->remaining_targets / max_t, 0.0f, 1.0f);
+    ob_add_rect(&ob, hx, by, hx + bar_w * frac, by + bar_h, 0.98f, 0.28f, 0.30f, 0.90f);
+
+    /* Subtle red border pulse on Game Over */
+    if (world->game_over) {
+        float a = 0.25f + 0.15f * sinf(elapsed_s * 4.0f);
+        ob_add_outline(&ob, 6.0f, 6.0f, screen_w - 6.0f, screen_h - 6.0f, 5.0f, 1.00f, 0.18f, 0.22f, a);
+    }
+
+    /* =====================================================================
+     * 3. Subtle Center Reticle in Follow Mode
+     * ===================================================================== */
+    if (cam->mode == 1 && !world->game_over) {
+        float cx = screen_w * 0.5f;
+        float cy = screen_h * 0.5f;
+        ob_add_rect(&ob, cx - 9.0f, cy - 1.0f, cx - 3.0f, cy + 1.0f, 0.30f, 0.95f, 1.00f, 0.75f);
+        ob_add_rect(&ob, cx + 3.0f, cy - 1.0f, cx + 9.0f, cy + 1.0f, 0.30f, 0.95f, 1.00f, 0.75f);
+        ob_add_rect(&ob, cx - 1.0f, cy - 9.0f, cx + 1.0f, cy - 3.0f, 0.30f, 0.95f, 1.00f, 0.75f);
+        ob_add_rect(&ob, cx - 1.0f, cy + 3.0f, cx + 1.0f, cy + 9.0f, 0.30f, 0.95f, 1.00f, 0.75f);
+    }
+
+    return ob.count;
+}
+
+const []uint8_t minimap_vertex_bytes(uint32_t vert_count) {
+    return span_from((const uint8_t *)g_overlay_verts, (size_t)vert_count * sizeof(Vertex2D));
+}

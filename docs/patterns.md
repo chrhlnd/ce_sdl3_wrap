@@ -122,4 +122,35 @@ Group owners into a contagiously linear composite struct (`struct GameMeshesOwne
 
 **Pattern:** Declare cross-module integer constants using `enum { MAX_ENEMIES = 128, ... };` (which `ce` exports directly into the generated `.h` header) and use small accessor functions (or a shared C header) for float constants.
 
+---
+
+## 12. Contagiously Linear State Bundle (`FrameState`) for Render Loops
+**Context:** A per-frame render loop needs to mutate or thread several independent linear resources (`SdlWindow<Claimed>`, resizable `GpuTexture depth_owner`, persistent `GpuTransferBuf<Unmapped> overlay_tb`).
+
+**Pattern:** Bundle them into one contagiously linear `struct FrameState` and pass/return a single `FrameState` value through `render_frame` and `run_app_loop`:
+
+```c
+struct FrameState {
+    SdlWindow<Claimed>       win;
+    GpuTexture               depth_owner;
+    GpuTextureRef            depth_ref;
+    GpuTransferBuf<Unmapped> overlay_tb;
+};
+```
+
+CE tracks each linear field independently via per-field move-out and put-back (`fs.win = win2;`, `fs.overlay_tb = tb_back;`), keeping function signatures and `choice` result arms compact while preserving full compile-time leak checking.
+
+---
+
+## 13. Sequential Multi-Pass Staging on One Linear Command Buffer
+**Context:** Uploading dynamic per-frame data (2D minimap/HUD vertices) and immediately drawing it in the same frame without extra command buffer submissions.
+
+**Pattern:** Thread a single `GpuCmdBuf` through `gpu_cmd_upload_dynamic` (`GpuTransferBuf<Unmapped>` -> `Mapped` -> `Unmapped` + `GpuCopyPass` -> `GpuCmdBuf`), then directly into `gpu_begin_render_pass_3d` -> `GpuRenderPass` -> `GpuCmdBuf` -> `gpu_submit_cmd_buf`. CE statically guarantees the copy pass closes before the render pass begins and both close before submission.
+
+---
+
+## Ergonomics Note for Future CE Review: Initialization `switch` Nesting
+When initializing 8–10 sequential fallible resources in `main()` (or `build_all_game_meshes()`), `defer(dN)` + `cancel(dN)` cleanly eliminates duplicated cleanup code, **but** each fallible `choice` `switch` still adds indentation depth. Factoring sub-groups into `create_renderer_resources(...)` helpers mitigates this today; a future CE language feature (e.g., flat `Ok` destructuring / `else` early-return syntax) would make sequential linear initialization dramatically flatter.
+
+
 
