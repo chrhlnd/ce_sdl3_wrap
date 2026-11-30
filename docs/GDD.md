@@ -81,8 +81,16 @@ Because the arena is 9 screens wide (3×3), the 2D minimap is an essential tacti
 ## 7. Core Loop, Waves & Scoring
 1. **Wave Start**: Brief 1.5s "WAVE N" grace period while entities materialize; player cannot be hit during grace period.
 2. **Wave Clear**: Triggered once all destructible enemies (Grunts, Spheroids, Enforcers) are destroyed. Remaining Electrodes clear automatically.
-3. **Player Hit / Respawn**: Costs 1 life (start with 3 lives). Triggers a short invulnerability window + radial knockback pulse clearing immediate space around the player.
-4. **Escalation**:
+3. **Player Hit / Death Sequence**: Costs 1 life (start with 3 lives) and plays a classic multi-stage Robotron transition:
+   - **Impact Pause** (~0.45s): Action freezes while the player flashes red/white so the hit is clearly readable.
+   - **Explosion** (~0.90s): Radial 3D cyan/yellow shard burst.
+   - **Recenter & Reformation** (~0.95s): Player recenters at `(0, 0, 0)`, bullets clear, nearby enemies are pushed back to a safe radius, and converging cyan shards materialize the player back into play with brief post-reform invulnerability.
+4. **On-Screen Player Bullets**: Player plasma bolts are clipped against the active camera frustum and expire the moment they leave the visible screen — no offscreen kills.
+5. **HUD & Attract Mode**:
+   - **Active Play**: Top-center 7-segment arcade point total, top-left life icons & remaining-target bar, and top-right 2D tactical minimap.
+   - **Top-10 High Score Attract Screen**: Shown on startup and after running out of lives, overlaid on top of live **1/4-speed auto-play** demo gameplay. Persisted in `%USERPROFILE%\.cerobotron\scores.txt` and seeded with 10 classic fabricated arcade scores (`JAR 45000` down to `ACE 2000`) to beat.
+   - **3-Character Initials Picker**: If a run finishes with a score beating #10, an on-screen 7×4 Latin letter grid (`A`–`Z`, `OK`, and `DEL` Backspace at bottom-right) appears over the 1/4-speed attract world; selectable via `WASD`/Arrows + `Enter` or Mouse hover + click (plus physical Backspace).
+6. **Escalation**:
    - **Wave 1**: Grunts + Electrodes + a few Humans (teaches movement, aiming, and minimap reading).
    - **Wave 2**: Introduces Hulks (indestructible knockback) and higher Grunt density across multiple sectors.
    - **Wave 3+**: Introduces Spheroids & Enforcers; enemy counts and movement tempo scale smoothly per wave.

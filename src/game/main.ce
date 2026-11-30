@@ -14,6 +14,7 @@ import "../math/math3d.ce";
 import "meshes.ce";
 import "camera.ce";
 import "world.ce";
+import "scores.ce";
 import "minimap.ce";
 
 extern int printf(const char *fmt, ...);
@@ -94,6 +95,12 @@ render_frame(
     const GameMeshesView *meshes,
     const CameraState *cam,
     const WorldState *world,
+    const HighScoreBoard *board,
+    int app_mode,
+    const char *entry_name,
+    int entry_len,
+    int picker_idx,
+    int pending_score,
     float elapsed_s
 ) {
     gpu_acquire_cmd_buf.Result cbr = gpu_acquire_cmd_buf(dev);
@@ -129,9 +136,10 @@ render_frame(
                         }
                     }
 
-                    /* Build 2D minimap + HUD overlay and upload via CopyPass on cb2 */
+                    /* Build 2D minimap + HUD + Attract/Initials overlay and upload via CopyPass on cb2 */
                     uint32_t overlay_verts = minimap_build_overlay(
-                        world, cam, (float)tex.w, (float)tex.h, elapsed_s
+                        world, cam, board, app_mode, entry_name, entry_len, picker_idx, pending_score,
+                        (float)tex.w, (float)tex.h, elapsed_s
                     );
                     const []uint8_t overlay_bytes = minimap_vertex_bytes(overlay_verts);
                     gpu_cmd_upload_dynamic.Result upr = gpu_cmd_upload_dynamic(
@@ -170,10 +178,27 @@ render_frame(
                                     rp = draw_mesh_3d(rp, meshes->arena, mat4_identity(), 1.0f, 1.0f, 1.0f, 0.0f);
 
                                     if (!world->game_over) {
-                                        int blink_hide = (world->invuln_timer > 0.0f) && (((int)(elapsed_s * 16.0f) & 1) != 0);
-                                        if (!blink_hide) {
+                                        if (world->player_state == PLAYER_HIT_PAUSE) {
+                                            int fl = ((int)(elapsed_s * 24.0f) & 1);
                                             Mat4 pmat = mat4_trs(world->player_pos, world->player_yaw, one);
-                                            rp = draw_mesh_3d(rp, meshes->player, pmat, 1.0f, 1.0f, 1.0f, 0.18f);
+                                            if (fl) {
+                                                rp = draw_mesh_3d(rp, meshes->player, pmat, 2.5f, 0.4f, 0.4f, 1.0f);
+                                            } else {
+                                                rp = draw_mesh_3d(rp, meshes->player, pmat, 2.5f, 2.5f, 2.5f, 1.0f);
+                                            }
+                                        } else if (world->player_state == PLAYER_REFORMING) {
+                                            float t = 1.0f - (world->state_timer / 0.95f);
+                                            if (t < 0.05f) t = 0.05f;
+                                            if (t > 1.0f) t = 1.0f;
+                                            float spin = (1.0f - t) * 10.0f;
+                                            Mat4 pmat = mat4_trs(world->player_pos, world->player_yaw + spin, vec3_make(t, t, t));
+                                            rp = draw_mesh_3d(rp, meshes->player, pmat, 0.6f + 1.4f * (1.0f - t), 1.4f, 1.8f, 0.90f);
+                                        } else if (world->player_state == PLAYER_ALIVE) {
+                                            int blink_hide = (world->invuln_timer > 0.0f) && (((int)(elapsed_s * 16.0f) & 1) != 0);
+                                            if (!blink_hide) {
+                                                Mat4 pmat = mat4_trs(world->player_pos, world->player_yaw, one);
+                                                rp = draw_mesh_3d(rp, meshes->player, pmat, 1.0f, 1.0f, 1.0f, 0.18f);
+                                            }
                                         }
                                     }
 
@@ -281,6 +306,16 @@ run_app_loop(
     world_init(&world, 0x2084CAFEu);
     CameraState cam = camera_init(world.player_pos);
 
+    HighScoreBoard board;
+    scores_load(&board);
+
+    int app_mode = APP_ATTRACT;
+    char entry_name[4];
+    entry_name[0] = 'A'; entry_name[1] = 'A'; entry_name[2] = 'A'; entry_name[3] = '\0';
+    int entry_len = 0;
+    int picker_idx = 0;
+    int pending_score = 0;
+
     uint64_t start_ns = sdl_ticks_ns();
     uint64_t prev_ns = start_ns;
     float title_timer = 0.0f;
@@ -296,79 +331,190 @@ run_app_loop(
         prev_ns = now_ns;
         float elapsed_s = (float)(now_ns - start_ns) / 1000000000.0f;
 
-        if (input.restart) {
-            world_init(&world, (uint32_t)(now_ns & 0xFFFFFFFFu));
-            cam = camera_init(world.player_pos);
-            fs.win = sdl_set_relative_mouse(fs.win, false);
-        }
+        float aspect = (input.win_h > 0) ? ((float)input.win_w / (float)input.win_h) : (16.0f / 9.0f);
+        Mat4 cur_vp = camera_view_proj(&cam, aspect);
 
-        if (input.toggle_camera) {
-            cam.mode = (cam.mode == 0) ? 1 : 0;
-            fs.win = sdl_set_relative_mouse(fs.win, cam.mode == 1);
-            if (cam.mode == 1) {
-                cam.yaw = world.player_yaw;
-            }
-            printf("[Camera] mode -> %s\n", (cam.mode == 0) ? "3/4 Oblique" : "Follow (Mouse Look)");
-        }
-
-        if (cam.mode == 1) {
-            camera_apply_mouse_look(&cam, input.mouse_dx, input.mouse_dy);
-            world.player_yaw = cam.yaw;
-        }
-
-        /* Compute XZ movement vector */
-        float move_f = (float)(input.key_w - input.key_s);
-        float move_r = (float)(input.key_d - input.key_a);
-        Vec3 move_dir = vec3_make(0.0f, 0.0f, 0.0f);
-        if (move_f != 0.0f || move_r != 0.0f) {
-            if (cam.mode == 1) {
-                Vec3 fwd = camera_forward_xz(&cam);
-                Vec3 rgt = camera_right_xz(&cam);
-                move_dir = vec3_norm(vec3_add(vec3_scale(fwd, move_f), vec3_scale(rgt, move_r)));
+        if (app_mode == APP_ATTRACT) {
+            /* Start real game on Space, Enter, or Left Click */
+            if (input.key_space || input.key_enter || input.mouse_clicked) {
+                world_init(&world, (uint32_t)(now_ns & 0xFFFFFFFFu));
+                cam = camera_init(world.player_pos);
+                fs.win = sdl_set_relative_mouse(fs.win, false);
+                board.last_inserted_rank = -1;
+                app_mode = APP_PLAYING;
             } else {
-                move_dir = vec3_norm(vec3_make(move_r, 0.0f, -move_f));
-                world.player_yaw = atan2f(-move_dir.x, -move_dir.z);
-            }
-        }
-
-        /* Aim & Fire (strictly on the XZ game plane) */
-        if (!world.game_over) {
-            if (cam.mode == 1) {
-                if (input.mouse_down || input.key_up) {
-                    world_fire_player(&world, camera_forward_xz(&cam));
+                /* Auto-play demo underneath at 1/4 speed */
+                if (world.game_over) {
+                    world_init(&world, (uint32_t)((now_ns ^ 0x5A5A5A5Au) & 0xFFFFFFFFu));
                 }
-            } else {
-                float ax = (float)(input.key_right - input.key_left);
-                float az = (float)(input.key_down - input.key_up);
-                if (ax != 0.0f || az != 0.0f) {
-                    world_fire_player(&world, vec3_make(ax, 0.0f, az));
-                } else if (input.mouse_down) {
-                    float aspect = (input.win_h > 0) ? ((float)input.win_w / (float)input.win_h) : (16.0f / 9.0f);
-                    Mat4 vp = camera_view_proj(&cam, aspect);
-                    Vec3 hit;
-                    if (world_ray_pick_xz(vp, input.mouse_x, input.mouse_y, (float)input.win_w, (float)input.win_h, &hit)) {
-                        Vec3 aim = vec3_sub(hit, world.player_pos);
-                        aim.y = 0.0f;
-                        if (vec3_len(aim) > 0.1f) {
-                            world_fire_player(&world, aim);
+                Vec3 ai_move;
+                Vec3 ai_aim;
+                int ai_fire = 0;
+                world_attract_ai(&world, &ai_move, &ai_aim, &ai_fire);
+                if (ai_fire && world.player_state == PLAYER_ALIVE) {
+                    world_fire_player(&world, ai_aim);
+                } else if (vec3_len(ai_move) > 0.05f && world.player_state == PLAYER_ALIVE) {
+                    world.player_yaw = atan2f(-ai_move.x, -ai_move.z);
+                }
+                world_update(&world, ai_move, cur_vp, dt * 0.25f);
+                camera_update(&cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
+            }
+        } else if (app_mode == APP_ENTER_INITIALS) {
+            /* Keep 1/4-speed attract demo playing underneath */
+            if (world.game_over) {
+                world_init(&world, (uint32_t)((now_ns ^ 0xA5A5A5A5u) & 0xFFFFFFFFu));
+            }
+            Vec3 ai_move;
+            Vec3 ai_aim;
+            int ai_fire = 0;
+            world_attract_ai(&world, &ai_move, &ai_aim, &ai_fire);
+            if (ai_fire && world.player_state == PLAYER_ALIVE) {
+                world_fire_player(&world, ai_aim);
+            }
+            world_update(&world, ai_move, cur_vp, dt * 0.25f);
+            camera_update(&cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
+
+            /* Onscreen 7x4 Latin letter grid navigation: WASD/Arrows or Mouse */
+            int row = picker_idx / PICKER_COLS;
+            int col = picker_idx % PICKER_COLS;
+            if (input.nav_up)    row = (row + PICKER_ROWS - 1) % PICKER_ROWS;
+            if (input.nav_down)  row = (row + 1) % PICKER_ROWS;
+            if (input.nav_left)  col = (col + PICKER_COLS - 1) % PICKER_COLS;
+            if (input.nav_right) col = (col + 1) % PICKER_COLS;
+            picker_idx = row * PICKER_COLS + col;
+
+            int mouse_hit = minimap_picker_hit_test((float)input.win_w, (float)input.win_h, input.mouse_x, input.mouse_y);
+            if (mouse_hit >= 0) {
+                picker_idx = mouse_hit;
+            }
+
+            if (input.key_backspace && entry_len > 0) {
+                entry_len = entry_len - 1;
+            }
+
+            int activate = input.key_enter || (input.mouse_clicked && mouse_hit >= 0);
+            if (activate) {
+                if (picker_idx == PICKER_CELL_DEL) {
+                    if (entry_len > 0) {
+                        entry_len = entry_len - 1;
+                    }
+                } else if (picker_idx == PICKER_CELL_OK) {
+                    while (entry_len < 3) {
+                        entry_name[entry_len] = 'A';
+                        entry_len = entry_len + 1;
+                    }
+                    entry_name[3] = '\0';
+                    scores_insert_and_save(&board, entry_name, pending_score);
+                    app_mode = APP_ATTRACT;
+                } else if (picker_idx >= 0 && picker_idx < 26) {
+                    char picked = (char)('A' + picker_idx);
+                    if (entry_len < 3) {
+                        entry_name[entry_len] = picked;
+                        entry_len = entry_len + 1;
+                    } else {
+                        entry_name[2] = picked;
+                    }
+                    if (entry_len == 3) {
+                        /* Auto-highlight OK so pressing Enter again saves cleanly */
+                        picker_idx = PICKER_CELL_OK;
+                    }
+                }
+            }
+        } else {
+            /* APP_PLAYING */
+            if (input.restart) {
+                world_init(&world, (uint32_t)(now_ns & 0xFFFFFFFFu));
+                cam = camera_init(world.player_pos);
+                fs.win = sdl_set_relative_mouse(fs.win, false);
+            }
+
+            if (input.toggle_camera) {
+                cam.mode = (cam.mode == 0) ? 1 : 0;
+                fs.win = sdl_set_relative_mouse(fs.win, cam.mode == 1);
+                if (cam.mode == 1) {
+                    cam.yaw = world.player_yaw;
+                }
+                printf("[Camera] mode -> %s\n", (cam.mode == 0) ? "3/4 Oblique" : "Follow (Mouse Look)");
+            }
+
+            if (cam.mode == 1 && world.player_state == PLAYER_ALIVE) {
+                camera_apply_mouse_look(&cam, input.mouse_dx, input.mouse_dy);
+                world.player_yaw = cam.yaw;
+            } else if (cam.mode == 1 && world.player_state == PLAYER_REFORMING) {
+                cam.yaw = 0.0f;
+            }
+
+            /* Compute XZ movement vector */
+            float move_f = (float)(input.key_w - input.key_s);
+            float move_r = (float)(input.key_d - input.key_a);
+            Vec3 move_dir = vec3_make(0.0f, 0.0f, 0.0f);
+            if (move_f != 0.0f || move_r != 0.0f) {
+                if (cam.mode == 1) {
+                    Vec3 fwd = camera_forward_xz(&cam);
+                    Vec3 rgt = camera_right_xz(&cam);
+                    move_dir = vec3_norm(vec3_add(vec3_scale(fwd, move_f), vec3_scale(rgt, move_r)));
+                } else {
+                    move_dir = vec3_norm(vec3_make(move_r, 0.0f, -move_f));
+                    world.player_yaw = atan2f(-move_dir.x, -move_dir.z);
+                }
+            }
+
+            /* Aim & Fire (strictly on the XZ game plane) */
+            if (!world.game_over && world.player_state == PLAYER_ALIVE) {
+                if (cam.mode == 1) {
+                    if (input.mouse_down || input.key_up) {
+                        world_fire_player(&world, camera_forward_xz(&cam));
+                    }
+                } else {
+                    float ax = (float)(input.key_right - input.key_left);
+                    float az = (float)(input.key_down - input.key_up);
+                    if (ax != 0.0f || az != 0.0f) {
+                        world_fire_player(&world, vec3_make(ax, 0.0f, az));
+                    } else if (input.mouse_down) {
+                        Vec3 hit;
+                        if (world_ray_pick_xz(cur_vp, input.mouse_x, input.mouse_y, (float)input.win_w, (float)input.win_h, &hit)) {
+                            Vec3 aim = vec3_sub(hit, world.player_pos);
+                            aim.y = 0.0f;
+                            if (vec3_len(aim) > 0.1f) {
+                                world_fire_player(&world, aim);
+                            }
                         }
                     }
                 }
             }
-        }
 
-        world_update(&world, move_dir, dt);
-        camera_update(&cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
+            world_update(&world, move_dir, cur_vp, dt);
+            camera_update(&cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
+
+            /* Transition out of play when all lives are exhausted */
+            if (world.game_over) {
+                pending_score = world.score;
+                fs.win = sdl_set_relative_mouse(fs.win, false);
+                cam = camera_init(vec3_make(0.0f, 0.0f, 0.0f));
+                world_init(&world, (uint32_t)((now_ns ^ 0x1337C0DEu) & 0xFFFFFFFFu));
+
+                if (scores_qualifies(&board, pending_score)) {
+                    entry_len = 0;
+                    picker_idx = 0;
+                    app_mode = APP_ENTER_INITIALS;
+                } else {
+                    board.last_inserted_rank = -1;
+                    app_mode = APP_ATTRACT;
+                }
+            }
+        }
 
         /* Periodic window title HUD update */
         title_timer = title_timer - dt;
         if (title_timer <= 0.0f) {
             title_timer = 0.15f;
             char title_buf[160];
-            if (world.game_over) {
+            if (app_mode == APP_ATTRACT) {
                 snprintf(title_buf, sizeof(title_buf),
-                         "Robotron 3D | GAME OVER | Score: %d | Wave: %d | Press R to Restart",
-                         world.score, world.wave);
+                         "Robotron 3D | TOP 10 ATTRACT MODE | Press Space or Enter to Play");
+            } else if (app_mode == APP_ENTER_INITIALS) {
+                snprintf(title_buf, sizeof(title_buf),
+                         "Robotron 3D | NEW HIGH SCORE: %d | Pick 3 Initials", pending_score);
             } else {
                 snprintf(title_buf, sizeof(title_buf),
                          "Robotron 3D | Wave %d | Score: %d | Lives: %d | Targets: %d | Cam: %s (C/Tab)",
@@ -379,7 +525,8 @@ run_app_loop(
         }
 
         render_frame.Result fr = render_frame(
-            dev, fs, pipe3d, pipe2d, overlay_vb, meshes, &cam, &world, elapsed_s
+            dev, fs, pipe3d, pipe2d, overlay_vb, meshes, &cam, &world,
+            &board, app_mode, entry_name, entry_len, picker_idx, pending_score, elapsed_s
         );
         switch (fr) {
             case Error(fs2, msg):
