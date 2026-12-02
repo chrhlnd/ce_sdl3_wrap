@@ -11,10 +11,10 @@ extern int sscanf(const char *str, const char *fmt, ...);
 extern int snprintf(char *buf, size_t n, const char *fmt, ...);
 extern int printf(const char *fmt, ...);
 
-typedef struct GameSettings {
+compact struct GameSettings {
     int view_mode; /* 0 = 3/4 Oblique, 1 = Follow (Mouse Look) */
     int volume;    /* 0..100 master SFX volume */
-} GameSettings;
+};
 
 static void settings_build_paths(char *dir_out, size_t dir_cap, char *file_out, size_t file_cap) {
     const char *home = getenv("USERPROFILE");

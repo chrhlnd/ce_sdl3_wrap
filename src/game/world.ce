@@ -1,5 +1,6 @@
 #include <stdint.h>
 #include <stddef.h>
+#include <stdbool.h>
 #include <string.h>
 #include <math.h>
 #include <stdio.h>
@@ -47,35 +48,35 @@ enum {
 float world_arena_half_w(void) { return 48.0f; }
 float world_arena_half_h(void) { return 27.0f; }
 
-typedef struct Enemy {
-    int   active;
-    int   kind;
-    Vec3  pos;
-    Vec3  vel;
-    float yaw;
-    float radius;
-    float timer;      /* spawner / fire / wander timer */
-    float flash;      /* hit flash (e.g. Hulk knockback) */
-} Enemy;
+compact struct Enemy {
+    bool    active;
+    uint8_t kind;
+    Vec3    pos;
+    Vec3    vel;
+    float   yaw;
+    float   radius;
+    float   timer;      /* spawner / fire / wander timer */
+    float   flash;      /* hit flash (e.g. Hulk knockback) */
+};
 
-typedef struct Human {
-    int   active;
+compact struct Human {
+    bool  active;
     Vec3  pos;
     Vec3  dir;
     float timer;
-} Human;
+};
 
-typedef struct Bullet {
-    int   active;
-    int   is_enemy;   /* 0 = player bolt, 1 = enforcer spark */
+compact struct Bullet {
+    bool  active;
+    bool  is_enemy;   /* false = player bolt, true = enforcer spark */
     Vec3  pos;
     Vec3  vel;
     float yaw;
     float life;
-} Bullet;
+};
 
-typedef struct Particle {
-    int   active;
+compact struct Particle {
+    bool  active;
     Vec3  pos;
     Vec3  vel;
     float r;
@@ -84,27 +85,27 @@ typedef struct Particle {
     float life;
     float max_life;
     float scale;
-} Particle;
+};
 
-typedef struct WorldState {
+compact struct WorldState {
     uint32_t rng;
 
     /* Player */
-    Vec3  player_pos;
-    float player_yaw;
-    float fire_cd;
-    float invuln_timer;
-    int   player_state;
-    float state_timer;
-    int   lives;
-    int   game_over;
-    int   score;
-    int   next_extra_life;
-    int   wave;
-    float wave_grace;
-    int   wave_state;
-    float wave_timer;
-    float world_fade;
+    Vec3     player_pos;
+    float    player_yaw;
+    float    fire_cd;
+    float    invuln_timer;
+    uint8_t  player_state;
+    float    state_timer;
+    int      lives;
+    bool     game_over;
+    int      score;
+    int      next_extra_life;
+    int      wave;
+    float    wave_grace;
+    uint8_t  wave_state;
+    float    wave_timer;
+    float    world_fade;
     int      human_combo;
     int      remaining_targets; /* Grunts + Spheroids + Enforcers */
     uint32_t sfx_mask;          /* SFX_BIT_* triggered this frame */
@@ -114,7 +115,7 @@ typedef struct WorldState {
     Human    humans[MAX_HUMANS];
     Bullet   bullets[MAX_BULLETS];
     Particle particles[MAX_PARTICLES];
-} WorldState;
+};
 
 /* =========================================================================
  * Deterministic PRNG & Math Helpers
@@ -203,7 +204,7 @@ static Vec3 pick_safe_spawn(WorldState *w, float min_dist_from_player) {
 static void spawn_enemy(WorldState *w, int kind, Vec3 pos) {
     for (int i = 0; i < MAX_ENEMIES; i = i + 1) {
         if (!w->enemies[i].active) {
-            Enemy *e = &w->enemies[i];
+            Enemy *e = &compact w->enemies[i];
             memset(e, 0, sizeof(Enemy));
             e->active = 1;
             e->kind = kind;
@@ -247,7 +248,7 @@ static void spawn_human(WorldState *w, Vec3 pos) {
 static void spawn_bullet(WorldState *w, int is_enemy, Vec3 pos, Vec3 dir, float speed) {
     for (int i = 0; i < MAX_BULLETS; i = i + 1) {
         if (!w->bullets[i].active) {
-            Bullet *b = &w->bullets[i];
+            Bullet *b = &compact w->bullets[i];
             b->active = 1;
             b->is_enemy = is_enemy;
             b->pos = pos;
@@ -436,7 +437,7 @@ void world_update(WorldState *w, Vec3 move_dir_xz, Mat4 view_proj, float dt) {
     int reforming = (w->player_state == PLAYER_REFORMING);
     for (int i = 0; i < MAX_PARTICLES; i = i + 1) {
         if (w->particles[i].active) {
-            Particle *p = &w->particles[i];
+            Particle *p = &compact w->particles[i];
             p->life = p->life - dt;
             if (p->life <= 0.0f) {
                 p->active = 0;
@@ -558,7 +559,7 @@ void world_update(WorldState *w, Vec3 move_dir_xz, Mat4 view_proj, float dt) {
     /* Update bullets & bullet-enemy / bullet-player collisions */
     for (int i = 0; i < MAX_BULLETS; i = i + 1) {
         if (!w->bullets[i].active) continue;
-        Bullet *b = &w->bullets[i];
+        Bullet *b = &compact w->bullets[i];
         b->life = b->life - dt;
         b->pos.x = b->pos.x + b->vel.x * dt;
         b->pos.z = b->pos.z + b->vel.z * dt;
@@ -584,7 +585,7 @@ void world_update(WorldState *w, Vec3 move_dir_xz, Mat4 view_proj, float dt) {
         } else {
             for (int j = 0; j < MAX_ENEMIES; j = j + 1) {
                 if (!w->enemies[j].active) continue;
-                Enemy *e = &w->enemies[j];
+                Enemy *e = &compact w->enemies[j];
                 float hit_r = e->radius + 0.35f;
                 if (dist2_xz(b->pos, e->pos) < hit_r * hit_r) {
                     b->active = 0;
@@ -622,7 +623,7 @@ void world_update(WorldState *w, Vec3 move_dir_xz, Mat4 view_proj, float dt) {
     /* Update humans & player rescues */
     for (int i = 0; i < MAX_HUMANS; i = i + 1) {
         if (!w->humans[i].active) continue;
-        Human *h = &w->humans[i];
+        Human *h = &compact w->humans[i];
         h->timer = h->timer - dt;
         if (h->timer <= 0.0f) {
             float ang = rng_range(w, 0.0f, 6.283185f);
@@ -651,7 +652,7 @@ void world_update(WorldState *w, Vec3 move_dir_xz, Mat4 view_proj, float dt) {
 
     for (int i = 0; i < MAX_ENEMIES; i = i + 1) {
         if (!w->enemies[i].active) continue;
-        Enemy *e = &w->enemies[i];
+        Enemy *e = &compact w->enemies[i];
         if (e->flash > 0.0f) e->flash = e->flash - dt;
 
         if (e->kind == ENEMY_GRUNT || e->kind == ENEMY_SPHEROID || e->kind == ENEMY_ENFORCER) {

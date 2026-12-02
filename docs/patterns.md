@@ -114,3 +114,14 @@ defer return Ok { .dev = dev };
 ## 10. Contagiously Linear State Bundles & `enum` Module Constants
 - **State bundles (`struct FrameState`):** Group multiple loop-threaded linear handles (`dev`, `audio`, `win`, `depth_owner`, `overlay_tb`) into one contagiously linear struct so render/loop functions pass and return one value while CE tracks each field independently via per-field move-out and put-back.
 - **Cross-module constants (`enum` vs. `#define`):** `#define` directives stay in the emitted `.c` file; declare cross-module integer constants and array capacities with `enum { MAX_ENEMIES = 128, ... };` so `ce` exports them into the generated module `.h` header.
+
+---
+
+## 11. Opt-In `compact` Structs, Narrow Flags & Explicit `&compact` References
+- **Internal structs/choices:** Mark internal application and wrapper structs/choices with `compact` (`compact struct`, `compact linear struct`, `compact linear choice`) so `ce` stable-sorts emitted fields by descending alignment (e.g., `SdlInputState`, `HighScoreEntry`, `WorldState`, `GpuBuffer`, `GpuTexture`, `FrameState`).
+- **Pair `compact` with narrow `bool` / `uint8_t` flags and small enums:** `compact` cannot shrink structs whose fields are all 4-byte `int`/`float` values. Use `bool` for flags and `uint8_t` for small enum tags/states — especially in hot entity pools and input snapshots — and let `compact` pack them automatically without forcing awkward manual field ordering in source:
+  - `SdlInputState` (27 `bool` flags + `char typed_char` + 6 `int`/`float` fields): **136 B → 52 B** (−62%, zero interior padding).
+  - `WorldState` pools (`Enemy.{active, kind}`, `Bullet.{active, is_enemy}`, `WorldState.{player_state, game_over, wave_state}`): **−1,160 B** across the entity arrays.
+  - `SynthVoice` (`bool active; uint8_t kind;` × 16): **−64 B**.
+- **Explicit address-of (`&compact expr`):** Taking the address of a `compact` value (including elements of arrays of `compact` structs such as `&compact w->enemies[i]`) requires `&compact expr` so pointer aliasing of reordered layouts is always explicit. For local builders passed by pointer many times in one function (e.g. `MeshBuilder`, `OverlayBatch`), bind a local alias pointer once (`OverlayBatch *obp = &compact ob;`) if you want to avoid repeating `&compact` at every call site.
+- **Keep FFI / GPU ABI structs unadorned:** Leave vertex and uniform buffer structs (`Vertex3D`, `Vertex2D`, `FrameUBO`, `DrawUBO`, `OverlayUBO`, `Vec2`/`Vec3`/`Vec4`/`Mat4`) unadorned so they preserve exact C99 WYSIWYG layout matching HLSL shaders.

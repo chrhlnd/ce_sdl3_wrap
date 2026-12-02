@@ -3,7 +3,7 @@
 
 import "../math/math3d.ce";
 
-typedef struct CameraState {
+compact struct CameraState {
     int   mode;         /* 0 = 3/4 oblique view (default), 1 = third-person follow */
     Vec3  focus;        /* exact look target */
     Vec3  eye;          /* exact camera world position */
@@ -11,7 +11,7 @@ typedef struct CameraState {
     float pitch;        /* follow camera tight pitch (radians downward from horizontal) */
     float view_half_w;  /* approximate visible half-width on ground plane (for minimap) */
     float view_half_h;  /* approximate visible half-depth on ground plane (for minimap) */
-} CameraState;
+};
 
 static float clampf(float v, float lo, float hi) {
     if (v < lo) return lo;

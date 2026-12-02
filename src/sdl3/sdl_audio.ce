@@ -33,16 +33,16 @@ enum {
     AUDIO_CHUNK_FRAMES = 512
 };
 
-typedef struct SynthVoice {
-    int   active;
-    int   kind;
-    float time;
-    float duration;
-    float phase;
-    float freq_start;
-    float freq_end;
-    float amp;
-} SynthVoice;
+compact struct SynthVoice {
+    bool    active;
+    uint8_t kind;
+    float   time;
+    float   duration;
+    float   phase;
+    float   freq_start;
+    float   freq_end;
+    float   amp;
+};
 
 /* =========================================================================
  * Pure Linear SDL3 AudioStream (Zero Aliasing!)
@@ -118,9 +118,9 @@ void sdl_audio_play(borrow SdlAudio audio, int kind) {
     }
     if (slot < 0) return;
 
-    SynthVoice *v = &g_voices[slot];
-    v->active = 1;
-    v->kind = kind;
+    SynthVoice *v = &compact g_voices[slot];
+    v->active = true;
+    v->kind = (uint8_t)kind;
     v->time = 0.0f;
     v->phase = 0.0f;
 
@@ -169,10 +169,10 @@ void sdl_audio_pump(borrow SdlAudio audio, int volume_pct, float scale) {
             float acc = 0.0f;
             for (int i = 0; i < AUDIO_MAX_VOICES; i = i + 1) {
                 if (!g_voices[i].active) continue;
-                SynthVoice *v = &g_voices[i];
+                SynthVoice *v = &compact g_voices[i];
                 float t = v->time / v->duration;
                 if (t >= 1.0f) {
-                    v->active = 0;
+                    v->active = false;
                     continue;
                 }
 

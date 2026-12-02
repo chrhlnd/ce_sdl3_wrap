@@ -185,12 +185,12 @@ SDL_GPUTextureFormat gpu_swapchain_format(borrow GpuDevice dev, borrow SdlWindow
 /* =========================================================================
  * Pure Linear GPU Resources (ZERO *Ref Aliasing — Bound/Uploaded via `borrow`!)
  * ========================================================================= */
-linear struct GpuBuffer {
+compact linear struct GpuBuffer {
     SDL_GPUBuffer *ptr;
     uint32_t size;
 };
 
-linear struct GpuTexture {
+compact linear struct GpuTexture {
     SDL_GPUTexture *ptr;
     uint32_t w;
     uint32_t h;
@@ -212,7 +212,7 @@ linear struct GpuPipeline {
     SDL_GPUGraphicsPipeline *ptr;
 };
 
-linear struct GpuTransferBuf<Unmapped, Mapped> {
+compact linear struct GpuTransferBuf<Unmapped, Mapped> {
     SDL_GPUTransferBuffer *ptr;
     uint32_t size;
 };
@@ -224,18 +224,18 @@ linear struct GpuCmdBuf {
     SDL_GPUCommandBuffer *ptr;
 };
 
-typedef struct GpuSwapchainTex {
+compact struct GpuSwapchainTex {
     SDL_GPUTexture *ptr;
     uint32_t w;
     uint32_t h;
-} GpuSwapchainTex;
+};
 
-linear struct GpuRenderPass {
+compact linear struct GpuRenderPass {
     SDL_GPUCommandBuffer *cb_ptr;
     SDL_GPURenderPass *rp_ptr;
 };
 
-linear struct GpuCopyPass {
+compact linear struct GpuCopyPass {
     SDL_GPUCommandBuffer *cb_ptr;
     SDL_GPUCopyPass *cp_ptr;
 };

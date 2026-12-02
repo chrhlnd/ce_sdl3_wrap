@@ -15,15 +15,15 @@ enum {
     HIGH_SCORE_COUNT = 10
 };
 
-typedef struct HighScoreEntry {
+compact struct HighScoreEntry {
     char name[4]; /* 3 uppercase chars + NUL */
     int  score;
-} HighScoreEntry;
+};
 
-typedef struct HighScoreBoard {
+compact struct HighScoreBoard {
     HighScoreEntry entries[HIGH_SCORE_COUNT];
     int            last_inserted_rank; /* 0..9 or -1 */
-} HighScoreBoard;
+};
 
 static void set_entry(HighScoreEntry *e, const char *name3, int score) {
     e->name[0] = name3[0];
@@ -35,16 +35,16 @@ static void set_entry(HighScoreEntry *e, const char *name3, int score) {
 
 static void scores_fill_defaults(HighScoreBoard *b) {
     /* Classic arcade-style fabricated defaults to beat */
-    set_entry(&b->entries[0], "JAR", 45000);
-    set_entry(&b->entries[1], "LDM", 38000);
-    set_entry(&b->entries[2], "BOT", 31000);
-    set_entry(&b->entries[3], "NEO", 25000);
-    set_entry(&b->entries[4], "CPU", 20000);
-    set_entry(&b->entries[5], "ZAP", 15000);
-    set_entry(&b->entries[6], "VEX", 11000);
-    set_entry(&b->entries[7], "PIX",  7500);
-    set_entry(&b->entries[8], "BIT",  4500);
-    set_entry(&b->entries[9], "ACE",  2000);
+    set_entry(&compact b->entries[0], "JAR", 45000);
+    set_entry(&compact b->entries[1], "LDM", 38000);
+    set_entry(&compact b->entries[2], "BOT", 31000);
+    set_entry(&compact b->entries[3], "NEO", 25000);
+    set_entry(&compact b->entries[4], "CPU", 20000);
+    set_entry(&compact b->entries[5], "ZAP", 15000);
+    set_entry(&compact b->entries[6], "VEX", 11000);
+    set_entry(&compact b->entries[7], "PIX",  7500);
+    set_entry(&compact b->entries[8], "BIT",  4500);
+    set_entry(&compact b->entries[9], "ACE",  2000);
     b->last_inserted_rank = -1;
 }
 
@@ -168,7 +168,7 @@ int scores_insert_and_save(HighScoreBoard *b, const char *name3, int score) {
         b->entries[pos] = b->entries[pos - 1];
         pos = pos - 1;
     }
-    set_entry(&b->entries[pos], name3, score);
+    set_entry(&compact b->entries[pos], name3, score);
     b->last_inserted_rank = pos;
     scores_save(b);
     printf("[Scores] New High Score #%d: %s - %d\n", pos + 1, b->entries[pos].name, score);

@@ -31,11 +31,11 @@ enum {
     PICKER_CELL_DEL = 27
 };
 
-typedef struct OverlayBatch {
+compact struct OverlayBatch {
     Vertex2D *verts;
     uint32_t  count;
     uint32_t  cap;
-} OverlayBatch;
+};
 
 static Vertex2D g_overlay_verts[MAX_OVERLAY_VERTS];
 
@@ -302,40 +302,40 @@ uint32_t minimap_build_overlay(
     float mx1 = mx0 + map_w;
     float my1 = my0 + map_h;
 
-    ob_add_rect(&ob, mx0 - 3.0f, my0 - 3.0f, mx1 + 3.0f, my1 + 3.0f, 0.02f, 0.03f, 0.06f, 0.84f);
-    ob_add_outline(&ob, mx0 - 3.0f, my0 - 3.0f, mx1 + 3.0f, my1 + 3.0f, 2.0f, 0.20f, 0.78f, 0.95f, 0.90f);
+    ob_add_rect(&compact ob, mx0 - 3.0f, my0 - 3.0f, mx1 + 3.0f, my1 + 3.0f, 0.02f, 0.03f, 0.06f, 0.84f);
+    ob_add_outline(&compact ob, mx0 - 3.0f, my0 - 3.0f, mx1 + 3.0f, my1 + 3.0f, 2.0f, 0.20f, 0.78f, 0.95f, 0.90f);
 
     float sx1 = mx0 + map_w * (1.0f / 3.0f);
     float sx2 = mx0 + map_w * (2.0f / 3.0f);
     float sy1 = my0 + map_h * (1.0f / 3.0f);
     float sy2 = my0 + map_h * (2.0f / 3.0f);
-    ob_add_rect(&ob, sx1 - 0.5f, my0, sx1 + 0.5f, my1, 0.22f, 0.55f, 0.80f, 0.40f);
-    ob_add_rect(&ob, sx2 - 0.5f, my0, sx2 + 0.5f, my1, 0.22f, 0.55f, 0.80f, 0.40f);
-    ob_add_rect(&ob, mx0, sy1 - 0.5f, mx1, sy1 + 0.5f, 0.22f, 0.55f, 0.80f, 0.40f);
-    ob_add_rect(&ob, mx0, sy2 - 0.5f, mx1, sy2 + 0.5f, 0.22f, 0.55f, 0.80f, 0.40f);
+    ob_add_rect(&compact ob, sx1 - 0.5f, my0, sx1 + 0.5f, my1, 0.22f, 0.55f, 0.80f, 0.40f);
+    ob_add_rect(&compact ob, sx2 - 0.5f, my0, sx2 + 0.5f, my1, 0.22f, 0.55f, 0.80f, 0.40f);
+    ob_add_rect(&compact ob, mx0, sy1 - 0.5f, mx1, sy1 + 0.5f, 0.22f, 0.55f, 0.80f, 0.40f);
+    ob_add_rect(&compact ob, mx0, sy2 - 0.5f, mx1, sy2 + 0.5f, 0.22f, 0.55f, 0.80f, 0.40f);
 
     float vx0 = mx0 + ((clamp_f(cam->focus.x - cam->view_half_w, -half_w, half_w) + half_w) / (2.0f * half_w)) * map_w;
     float vx1 = mx0 + ((clamp_f(cam->focus.x + cam->view_half_w, -half_w, half_w) + half_w) / (2.0f * half_w)) * map_w;
     float vy0 = my0 + ((clamp_f(cam->focus.z - cam->view_half_h, -half_h, half_h) + half_h) / (2.0f * half_h)) * map_h;
     float vy1 = my0 + ((clamp_f(cam->focus.z + cam->view_half_h, -half_h, half_h) + half_h) / (2.0f * half_h)) * map_h;
-    ob_add_outline(&ob, vx0, vy0, vx1, vy1, 1.5f, 0.85f, 0.95f, 1.00f, 0.65f);
+    ob_add_outline(&compact ob, vx0, vy0, vx1, vy1, 1.5f, 0.85f, 0.95f, 1.00f, 0.65f);
 
     for (int i = 0; i < MAX_ENEMIES; i = i + 1) {
         if (!world->enemies[i].active) continue;
-        const Enemy *e = &world->enemies[i];
+        const Enemy *e = &compact world->enemies[i];
         float px = mx0 + ((e->pos.x + half_w) / (2.0f * half_w)) * map_w;
         float py = my0 + ((e->pos.z + half_h) / (2.0f * half_h)) * map_h;
 
         if (e->kind == ENEMY_ELECTRODE) {
-            ob_add_dot(&ob, px, py, 1.6f, 1.00f, 0.58f, 0.12f, 0.85f);
+            ob_add_dot(&compact ob, px, py, 1.6f, 1.00f, 0.58f, 0.12f, 0.85f);
         } else if (e->kind == ENEMY_GRUNT) {
-            ob_add_dot(&ob, px, py, 2.2f, 1.00f, 0.22f, 0.22f, 0.95f);
+            ob_add_dot(&compact ob, px, py, 2.2f, 1.00f, 0.22f, 0.22f, 0.95f);
         } else if (e->kind == ENEMY_HULK) {
-            ob_add_dot(&ob, px, py, 3.2f, 0.22f, 0.92f, 0.35f, 1.00f);
+            ob_add_dot(&compact ob, px, py, 3.2f, 0.22f, 0.92f, 0.35f, 1.00f);
         } else if (e->kind == ENEMY_SPHEROID) {
-            ob_add_dot(&ob, px, py, 2.8f, 0.98f, 0.22f, 0.92f, 1.00f);
+            ob_add_dot(&compact ob, px, py, 2.8f, 0.98f, 0.22f, 0.92f, 1.00f);
         } else {
-            ob_add_dot(&ob, px, py, 2.2f, 1.00f, 0.94f, 0.20f, 1.00f);
+            ob_add_dot(&compact ob, px, py, 2.2f, 1.00f, 0.94f, 0.20f, 1.00f);
         }
     }
 
@@ -343,26 +343,26 @@ uint32_t minimap_build_overlay(
         if (!world->humans[i].active) continue;
         float px = mx0 + ((world->humans[i].pos.x + half_w) / (2.0f * half_w)) * map_w;
         float py = my0 + ((world->humans[i].pos.z + half_h) / (2.0f * half_h)) * map_h;
-        ob_add_dot(&ob, px, py, 2.2f, 0.35f, 0.82f, 1.00f, 0.95f);
+        ob_add_dot(&compact ob, px, py, 2.2f, 0.35f, 0.82f, 1.00f, 0.95f);
     }
 
     if (!world->game_over) {
         float px = mx0 + ((world->player_pos.x + half_w) / (2.0f * half_w)) * map_w;
         float py = my0 + ((world->player_pos.z + half_h) / (2.0f * half_h)) * map_h;
         float pulse = 2.8f + 0.8f * sinf(elapsed_s * 8.0f);
-        ob_add_dot(&ob, px, py, pulse, 1.00f, 1.00f, 1.00f, 1.00f);
-        ob_add_dot(&ob, px, py, 1.8f, 0.15f, 0.95f, 1.00f, 1.00f);
+        ob_add_dot(&compact ob, px, py, pulse, 1.00f, 1.00f, 1.00f, 1.00f);
+        ob_add_dot(&compact ob, px, py, 1.8f, 0.15f, 0.95f, 1.00f, 1.00f);
 
         float fx = -sinf(world->player_yaw);
         float fz = -cosf(world->player_yaw);
-        ob_add_dot(&ob, px + fx * 6.0f, py + fz * 6.0f, 1.4f, 0.25f, 1.00f, 1.00f, 0.95f);
+        ob_add_dot(&compact ob, px + fx * 6.0f, py + fz * 6.0f, 1.4f, 0.25f, 1.00f, 1.00f, 0.95f);
     }
 
     /* =====================================================================
      * 2. Active Play HUD (Top-Center Score + Top-Left Lives/Wave Bar + Reticle)
      * ===================================================================== */
     if (app_mode == APP_PLAYING) {
-        ob_add_score_centered(&ob, world->score, screen_w * 0.5f, 20.0f, 16.0f, 28.0f, 3.5f, 7.0f);
+        ob_add_score_centered(&compact ob, world->score, screen_w * 0.5f, 20.0f, 16.0f, 28.0f, 3.5f, 7.0f);
 
         float hx = 18.0f;
         float hy = 18.0f;
@@ -370,25 +370,25 @@ uint32_t minimap_build_overlay(
         if (shown_lives > 8) shown_lives = 8;
         for (int i = 0; i < shown_lives; i = i + 1) {
             float lx = hx + (float)i * 22.0f;
-            ob_add_rect(&ob, lx, hy, lx + 14.0f, hy + 14.0f, 0.15f, 0.88f, 1.00f, 0.92f);
-            ob_add_rect(&ob, lx + 4.0f, hy + 4.0f, lx + 10.0f, hy + 10.0f, 0.95f, 0.98f, 1.00f, 0.95f);
+            ob_add_rect(&compact ob, lx, hy, lx + 14.0f, hy + 14.0f, 0.15f, 0.88f, 1.00f, 0.92f);
+            ob_add_rect(&compact ob, lx + 4.0f, hy + 4.0f, lx + 10.0f, hy + 10.0f, 0.95f, 0.98f, 1.00f, 0.95f);
         }
 
         float bar_w = 140.0f;
         float bar_h = 6.0f;
         float by = hy + 22.0f;
-        ob_add_rect(&ob, hx, by, hx + bar_w, by + bar_h, 0.10f, 0.14f, 0.22f, 0.75f);
+        ob_add_rect(&compact ob, hx, by, hx + bar_w, by + bar_h, 0.10f, 0.14f, 0.22f, 0.75f);
         float max_t = (float)(14 + world->wave * 6);
         float frac = clamp_f((float)world->remaining_targets / max_t, 0.0f, 1.0f);
-        ob_add_rect(&ob, hx, by, hx + bar_w * frac, by + bar_h, 0.98f, 0.28f, 0.30f, 0.90f);
+        ob_add_rect(&compact ob, hx, by, hx + bar_w * frac, by + bar_h, 0.98f, 0.28f, 0.30f, 0.90f);
 
         if (cam->mode == 1 && !world->game_over && world->wave_state == WAVE_ACTIVE) {
             float cx = screen_w * 0.5f;
             float cy = screen_h * 0.5f;
-            ob_add_rect(&ob, cx - 9.0f, cy - 1.0f, cx - 3.0f, cy + 1.0f, 0.30f, 0.95f, 1.00f, 0.75f);
-            ob_add_rect(&ob, cx + 3.0f, cy - 1.0f, cx + 9.0f, cy + 1.0f, 0.30f, 0.95f, 1.00f, 0.75f);
-            ob_add_rect(&ob, cx - 1.0f, cy - 9.0f, cx + 1.0f, cy - 3.0f, 0.30f, 0.95f, 1.00f, 0.75f);
-            ob_add_rect(&ob, cx - 1.0f, cy + 3.0f, cx + 1.0f, cy + 9.0f, 0.30f, 0.95f, 1.00f, 0.75f);
+            ob_add_rect(&compact ob, cx - 9.0f, cy - 1.0f, cx - 3.0f, cy + 1.0f, 0.30f, 0.95f, 1.00f, 0.75f);
+            ob_add_rect(&compact ob, cx + 3.0f, cy - 1.0f, cx + 9.0f, cy + 1.0f, 0.30f, 0.95f, 1.00f, 0.75f);
+            ob_add_rect(&compact ob, cx - 1.0f, cy - 9.0f, cx + 1.0f, cy - 3.0f, 0.30f, 0.95f, 1.00f, 0.75f);
+            ob_add_rect(&compact ob, cx - 1.0f, cy + 3.0f, cx + 1.0f, cy + 9.0f, 0.30f, 0.95f, 1.00f, 0.75f);
         }
 
         /* Smoothly color-animated WAVE banner that fades out by full fade-in */
@@ -402,10 +402,10 @@ uint32_t minimap_build_overlay(
                 char wbuf[32];
                 if (world->wave_state == WAVE_CLEAR_PAUSE || world->wave_state == WAVE_FADE_OUT) {
                     snprintf(wbuf, sizeof(wbuf), "WAVE %d CLEAR!", world->wave);
-                    ob_add_text_centered(&ob, wbuf, screen_w * 0.5f, screen_h * 0.34f, 4.2f, cr, cg, cb, alpha);
+                    ob_add_text_centered(&compact ob, wbuf, screen_w * 0.5f, screen_h * 0.34f, 4.2f, cr, cg, cb, alpha);
                 } else {
                     snprintf(wbuf, sizeof(wbuf), "WAVE %d", world->wave);
-                    ob_add_text_centered(&ob, wbuf, screen_w * 0.5f, screen_h * 0.34f, 4.8f, cr, cg, cb, alpha);
+                    ob_add_text_centered(&compact ob, wbuf, screen_w * 0.5f, screen_h * 0.34f, 4.8f, cr, cg, cb, alpha);
                 }
             }
         }
@@ -423,14 +423,14 @@ uint32_t minimap_build_overlay(
         float y0 = cy - ph * 0.5f;
 
         /* Semi-transparent dark arcade panel so 1/4-speed gameplay shows underneath */
-        ob_add_rect(&ob, x0, y0, x0 + pw, y0 + ph, 0.02f, 0.03f, 0.07f, 0.74f);
-        ob_add_outline(&ob, x0, y0, x0 + pw, y0 + ph, 2.5f, 0.20f, 0.85f, 1.00f, 0.92f);
+        ob_add_rect(&compact ob, x0, y0, x0 + pw, y0 + ph, 0.02f, 0.03f, 0.07f, 0.74f);
+        ob_add_outline(&compact ob, x0, y0, x0 + pw, y0 + ph, 2.5f, 0.20f, 0.85f, 1.00f, 0.92f);
 
-        ob_add_text_centered(&ob, "ROBOTRON 3D", cx, y0 + 22.0f, 4.5f, 0.25f, 0.95f, 1.00f, 1.00f);
-        ob_add_text_centered(&ob, "TOP 10 HIGH SCORES", cx, y0 + 68.0f, 2.5f, 1.00f, 0.88f, 0.22f, 1.00f);
+        ob_add_text_centered(&compact ob, "ROBOTRON 3D", cx, y0 + 22.0f, 4.5f, 0.25f, 0.95f, 1.00f, 1.00f);
+        ob_add_text_centered(&compact ob, "TOP 10 HIGH SCORES", cx, y0 + 68.0f, 2.5f, 1.00f, 0.88f, 0.22f, 1.00f);
 
         /* Divider line */
-        ob_add_rect(&ob, x0 + 36.0f, y0 + 96.0f, x0 + pw - 36.0f, y0 + 98.0f, 0.20f, 0.65f, 0.85f, 0.65f);
+        ob_add_rect(&compact ob, x0 + 36.0f, y0 + 96.0f, x0 + pw - 36.0f, y0 + 98.0f, 0.20f, 0.65f, 0.85f, 0.65f);
 
         float row_y = y0 + 112.0f;
         float row_h = 28.0f;
@@ -444,21 +444,21 @@ uint32_t minimap_build_overlay(
             if (is_new) {
                 float fl = 0.65f + 0.35f * sinf(elapsed_s * 9.0f);
                 cr = 1.00f; cg = 0.95f * fl; cb = 0.25f;
-                ob_add_rect(&ob, x0 + 28.0f, row_y - 4.0f, x0 + pw - 28.0f, row_y + 20.0f, 0.25f, 0.22f, 0.05f, 0.55f);
+                ob_add_rect(&compact ob, x0 + 28.0f, row_y - 4.0f, x0 + pw - 28.0f, row_y + 20.0f, 0.25f, 0.22f, 0.05f, 0.55f);
             } else if (i == 0) {
                 cr = 1.00f; cg = 0.86f; cb = 0.25f;
             } else if (i < 3) {
                 cr = 0.45f; cg = 0.92f; cb = 1.00f;
             }
-            ob_add_text_centered(&ob, line, cx, row_y, 2.4f, cr, cg, cb, 1.00f);
+            ob_add_text_centered(&compact ob, line, cx, row_y, 2.4f, cr, cg, cb, 1.00f);
             row_y = row_y + row_h;
         }
 
         /* Blinking Start Prompt */
         if (((int)(elapsed_s * 2.5f) & 1) == 0) {
-            ob_add_text_centered(&ob, "PRESS SPACE OR ENTER TO PLAY", cx, y0 + ph - 52.0f, 2.2f, 0.30f, 1.00f, 0.55f, 1.00f);
+            ob_add_text_centered(&compact ob, "PRESS SPACE OR ENTER TO PLAY", cx, y0 + ph - 52.0f, 2.2f, 0.30f, 1.00f, 0.55f, 1.00f);
         }
-        ob_add_text_centered(&ob, "F1 HELP   C/TAB CAM   -/+ VOL", cx, y0 + ph - 24.0f, 1.6f, 0.65f, 0.78f, 0.90f, 0.90f);
+        ob_add_text_centered(&compact ob, "F1 HELP   C/TAB CAM   -/+ VOL", cx, y0 + ph - 24.0f, 1.6f, 0.65f, 0.78f, 0.90f, 0.90f);
     }
 
     /* =====================================================================
@@ -472,14 +472,14 @@ uint32_t minimap_build_overlay(
         float x0 = cx - pw * 0.5f;
         float y0 = cy - ph * 0.5f;
 
-        ob_add_rect(&ob, x0, y0, x0 + pw, y0 + ph, 0.02f, 0.03f, 0.07f, 0.84f);
-        ob_add_outline(&ob, x0, y0, x0 + pw, y0 + ph, 2.5f, 1.00f, 0.85f, 0.20f, 0.95f);
+        ob_add_rect(&compact ob, x0, y0, x0 + pw, y0 + ph, 0.02f, 0.03f, 0.07f, 0.84f);
+        ob_add_outline(&compact ob, x0, y0, x0 + pw, y0 + ph, 2.5f, 1.00f, 0.85f, 0.20f, 0.95f);
 
-        ob_add_text_centered(&ob, "NEW HIGH SCORE!", cx, y0 + 18.0f, 3.4f, 1.00f, 0.90f, 0.22f, 1.00f);
+        ob_add_text_centered(&compact ob, "NEW HIGH SCORE!", cx, y0 + 18.0f, 3.4f, 1.00f, 0.90f, 0.22f, 1.00f);
 
         char sbuf[32];
         snprintf(sbuf, sizeof(sbuf), "SCORE: %d", pending_score);
-        ob_add_text_centered(&ob, sbuf, cx, y0 + 54.0f, 2.4f, 0.35f, 0.95f, 1.00f, 1.00f);
+        ob_add_text_centered(&compact ob, sbuf, cx, y0 + 54.0f, 2.4f, 0.35f, 0.95f, 1.00f, 1.00f);
 
         /* 3 character slots */
         float box_w = 54.0f;
@@ -492,18 +492,18 @@ uint32_t minimap_build_overlay(
         for (int i = 0; i < 3; i = i + 1) {
             float sx = bx0 + (float)i * (box_w + sgap);
             int is_active = (i == entry_len) || (entry_len == 3 && i == 2);
-            ob_add_rect(&ob, sx, by0, sx + box_w, by0 + box_h, 0.06f, 0.09f, 0.16f, 0.92f);
+            ob_add_rect(&compact ob, sx, by0, sx + box_w, by0 + box_h, 0.06f, 0.09f, 0.16f, 0.92f);
             if (is_active) {
                 float fl = 0.55f + 0.45f * sinf(elapsed_s * 10.0f);
-                ob_add_outline(&ob, sx, by0, sx + box_w, by0 + box_h, 2.5f, 0.30f, 1.00f * fl, 1.00f, 1.00f);
+                ob_add_outline(&compact ob, sx, by0, sx + box_w, by0 + box_h, 2.5f, 0.30f, 1.00f * fl, 1.00f, 1.00f);
             } else {
-                ob_add_outline(&ob, sx, by0, sx + box_w, by0 + box_h, 1.5f, 0.35f, 0.55f, 0.72f, 0.85f);
+                ob_add_outline(&compact ob, sx, by0, sx + box_w, by0 + box_h, 1.5f, 0.35f, 0.55f, 0.72f, 0.85f);
             }
 
             if (i < entry_len) {
-                ob_add_char(&ob, entry_name[i], sx + 13.0f, by0 + 12.0f, 5.5f, 0.95f, 1.00f, 1.00f, 1.00f);
+                ob_add_char(&compact ob, entry_name[i], sx + 13.0f, by0 + 12.0f, 5.5f, 0.95f, 1.00f, 1.00f, 1.00f);
             } else if (i == entry_len && (((int)(elapsed_s * 4.0f) & 1) == 0)) {
-                ob_add_rect(&ob, sx + 12.0f, by0 + box_h - 10.0f, sx + box_w - 12.0f, by0 + box_h - 6.0f, 0.30f, 0.95f, 1.00f, 0.95f);
+                ob_add_rect(&compact ob, sx + 12.0f, by0 + box_h - 10.0f, sx + box_w - 12.0f, by0 + box_h - 6.0f, 0.30f, 0.95f, 1.00f, 0.95f);
             }
         }
 
@@ -521,32 +521,32 @@ uint32_t minimap_build_overlay(
 
                 if (idx == PICKER_CELL_DEL) {
                     /* Bottom-right Backspace / DEL key */
-                    ob_add_rect(&ob, kx, ky, kx + cw, ky + ch,
+                    ob_add_rect(&compact ob, kx, ky, kx + cw, ky + ch,
                                 sel ? 0.45f : 0.18f, sel ? 0.14f : 0.07f, sel ? 0.14f : 0.08f, 0.92f);
-                    ob_add_outline(&ob, kx, ky, kx + cw, ky + ch, sel ? 2.5f : 1.5f,
+                    ob_add_outline(&compact ob, kx, ky, kx + cw, ky + ch, sel ? 2.5f : 1.5f,
                                    1.00f, sel ? 0.55f : 0.35f, 0.30f, 0.95f);
-                    ob_add_text_centered(&ob, "DEL", kx + cw * 0.5f, ky + 15.0f, 2.0f, 1.00f, 0.85f, 0.80f, 1.00f);
+                    ob_add_text_centered(&compact ob, "DEL", kx + cw * 0.5f, ky + 15.0f, 2.0f, 1.00f, 0.85f, 0.80f, 1.00f);
                 } else if (idx == PICKER_CELL_OK) {
                     /* OK / Save key */
-                    ob_add_rect(&ob, kx, ky, kx + cw, ky + ch,
+                    ob_add_rect(&compact ob, kx, ky, kx + cw, ky + ch,
                                 sel ? 0.12f : 0.06f, sel ? 0.42f : 0.20f, sel ? 0.20f : 0.12f, 0.92f);
-                    ob_add_outline(&ob, kx, ky, kx + cw, ky + ch, sel ? 2.5f : 1.5f,
+                    ob_add_outline(&compact ob, kx, ky, kx + cw, ky + ch, sel ? 2.5f : 1.5f,
                                    0.30f, 1.00f, 0.55f, 0.95f);
-                    ob_add_text_centered(&ob, "OK", kx + cw * 0.5f, ky + 15.0f, 2.2f, 0.85f, 1.00f, 0.90f, 1.00f);
+                    ob_add_text_centered(&compact ob, "OK", kx + cw * 0.5f, ky + 15.0f, 2.2f, 0.85f, 1.00f, 0.90f, 1.00f);
                 } else {
                     /* Latin letter A-Z */
                     char ch_lbl = (char)('A' + idx);
-                    ob_add_rect(&ob, kx, ky, kx + cw, ky + ch,
+                    ob_add_rect(&compact ob, kx, ky, kx + cw, ky + ch,
                                 sel ? 0.16f : 0.06f, sel ? 0.36f : 0.09f, sel ? 0.52f : 0.16f, 0.92f);
-                    ob_add_outline(&ob, kx, ky, kx + cw, ky + ch, sel ? 2.5f : 1.2f,
+                    ob_add_outline(&compact ob, kx, ky, kx + cw, ky + ch, sel ? 2.5f : 1.2f,
                                    sel ? 0.35f : 0.25f, sel ? 0.98f : 0.50f, sel ? 1.00f : 0.68f, 0.95f);
-                    ob_add_char(&ob, ch_lbl, kx + cw * 0.5f - 7.5f, ky + 11.0f, 3.0f,
+                    ob_add_char(&compact ob, ch_lbl, kx + cw * 0.5f - 7.5f, ky + 11.0f, 3.0f,
                                 sel ? 1.00f : 0.85f, sel ? 1.00f : 0.92f, 1.00f, 1.00f);
                 }
             }
         }
 
-        ob_add_text_centered(&ob, "WASD + ENTER OR MOUSE TO PICK", cx, y0 + ph - 26.0f, 1.6f, 0.72f, 0.85f, 0.96f, 0.92f);
+        ob_add_text_centered(&compact ob, "WASD + ENTER OR MOUSE TO PICK", cx, y0 + ph - 26.0f, 1.6f, 0.72f, 0.85f, 0.96f, 0.92f);
     }
 
     /* =====================================================================
@@ -560,10 +560,10 @@ uint32_t minimap_build_overlay(
         float x0 = cx - pw * 0.5f;
         float y0 = cy - ph * 0.5f;
 
-        ob_add_rect(&ob, x0, y0, x0 + pw, y0 + ph, 0.02f, 0.03f, 0.07f, 0.84f);
-        ob_add_outline(&ob, x0, y0, x0 + pw, y0 + ph, 2.5f, 0.30f, 0.90f, 1.00f, 0.95f);
-        ob_add_text_centered(&ob, "PAUSED", cx, y0 + 26.0f, 4.2f, 0.35f, 0.95f, 1.00f, 1.00f);
-        ob_add_text_centered(&ob, "PRESS P TO RESUME", cx, y0 + 82.0f, 2.0f, 0.85f, 0.92f, 1.00f, 0.95f);
+        ob_add_rect(&compact ob, x0, y0, x0 + pw, y0 + ph, 0.02f, 0.03f, 0.07f, 0.84f);
+        ob_add_outline(&compact ob, x0, y0, x0 + pw, y0 + ph, 2.5f, 0.30f, 0.90f, 1.00f, 0.95f);
+        ob_add_text_centered(&compact ob, "PAUSED", cx, y0 + 26.0f, 4.2f, 0.35f, 0.95f, 1.00f, 1.00f);
+        ob_add_text_centered(&compact ob, "PRESS P TO RESUME", cx, y0 + 82.0f, 2.0f, 0.85f, 0.92f, 1.00f, 0.95f);
     }
 
     /* =====================================================================
@@ -577,25 +577,25 @@ uint32_t minimap_build_overlay(
         float x0 = cx - pw * 0.5f;
         float y0 = cy - ph * 0.5f;
 
-        ob_add_rect(&ob, x0, y0, x0 + pw, y0 + ph, 0.02f, 0.03f, 0.07f, 0.90f);
-        ob_add_outline(&ob, x0, y0, x0 + pw, y0 + ph, 2.5f, 0.25f, 0.92f, 1.00f, 0.95f);
+        ob_add_rect(&compact ob, x0, y0, x0 + pw, y0 + ph, 0.02f, 0.03f, 0.07f, 0.90f);
+        ob_add_outline(&compact ob, x0, y0, x0 + pw, y0 + ph, 2.5f, 0.25f, 0.92f, 1.00f, 0.95f);
 
-        ob_add_text_centered(&ob, "CONTROLS & HELP", cx, y0 + 20.0f, 3.2f, 1.00f, 0.90f, 0.25f, 1.00f);
-        ob_add_rect(&ob, x0 + 30.0f, y0 + 54.0f, x0 + pw - 30.0f, y0 + 56.0f, 0.20f, 0.65f, 0.85f, 0.70f);
+        ob_add_text_centered(&compact ob, "CONTROLS & HELP", cx, y0 + 20.0f, 3.2f, 1.00f, 0.90f, 0.25f, 1.00f);
+        ob_add_rect(&compact ob, x0 + 30.0f, y0 + 54.0f, x0 + pw - 30.0f, y0 + 56.0f, 0.20f, 0.65f, 0.85f, 0.70f);
 
         float lx = x0 + 34.0f;
         float ry = y0 + 72.0f;
         float step = 28.0f;
-        ob_add_text(&ob, "WASD        : MOVE", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
-        ob_add_text(&ob, "LEFT SHIFT  : HALF WALK SPEED", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
-        ob_add_text(&ob, "MOUSE/ARROWS: AIM AND FIRE", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
-        ob_add_text(&ob, "C OR TAB    : 3/4 / FOLLOW CAM", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
-        ob_add_text(&ob, "P           : PAUSE IN GAME", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
-        ob_add_text(&ob, "- / +       : VOLUME DOWN / UP", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
-        ob_add_text(&ob, "R           : RESTART RUN", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
-        ob_add_text(&ob, "F1 / ESC    : HELP / QUIT", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f);
+        ob_add_text(&compact ob, "WASD        : MOVE", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
+        ob_add_text(&compact ob, "LEFT SHIFT  : HALF WALK SPEED", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
+        ob_add_text(&compact ob, "MOUSE/ARROWS: AIM AND FIRE", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
+        ob_add_text(&compact ob, "C OR TAB    : 3/4 / FOLLOW CAM", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
+        ob_add_text(&compact ob, "P           : PAUSE IN GAME", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
+        ob_add_text(&compact ob, "- / +       : VOLUME DOWN / UP", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
+        ob_add_text(&compact ob, "R           : RESTART RUN", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f); ry = ry + step;
+        ob_add_text(&compact ob, "F1 / ESC    : HELP / QUIT", lx, ry, 2.0f, 0.90f, 0.96f, 1.00f, 1.00f);
 
-        ob_add_text_centered(&ob, "PRESS F1 TO CLOSE HELP", cx, y0 + ph - 32.0f, 2.0f, 0.30f, 1.00f, 0.60f, 1.00f);
+        ob_add_text_centered(&compact ob, "PRESS F1 TO CLOSE HELP", cx, y0 + ph - 32.0f, 2.0f, 0.30f, 1.00f, 0.60f, 1.00f);
     }
 
     /* =====================================================================
@@ -609,19 +609,19 @@ uint32_t minimap_build_overlay(
         float bx0 = cx - bw * 0.5f;
         float by0 = screen_h - 74.0f;
 
-        ob_add_rect(&ob, bx0, by0, bx0 + bw, by0 + bh, 0.02f, 0.03f, 0.07f, 0.82f * a);
-        ob_add_outline(&ob, bx0, by0, bx0 + bw, by0 + bh, 1.5f, 0.25f, 0.88f, 1.00f, 0.90f * a);
+        ob_add_rect(&compact ob, bx0, by0, bx0 + bw, by0 + bh, 0.02f, 0.03f, 0.07f, 0.82f * a);
+        ob_add_outline(&compact ob, bx0, by0, bx0 + bw, by0 + bh, 1.5f, 0.25f, 0.88f, 1.00f, 0.90f * a);
 
         char vbuf[24];
         snprintf(vbuf, sizeof(vbuf), "VOLUME: %d%%", volume_pct);
-        ob_add_text_centered(&ob, vbuf, cx, by0 + 8.0f, 1.8f, 0.90f, 0.98f, 1.00f, a);
+        ob_add_text_centered(&compact ob, vbuf, cx, by0 + 8.0f, 1.8f, 0.90f, 0.98f, 1.00f, a);
 
         float bar_x = bx0 + 18.0f;
         float bar_y = by0 + 28.0f;
         float bar_w = bw - 36.0f;
-        ob_add_rect(&ob, bar_x, bar_y, bar_x + bar_w, bar_y + 8.0f, 0.12f, 0.16f, 0.24f, 0.85f * a);
+        ob_add_rect(&compact ob, bar_x, bar_y, bar_x + bar_w, bar_y + 8.0f, 0.12f, 0.16f, 0.24f, 0.85f * a);
         float fill = clamp_f((float)volume_pct / 100.0f, 0.0f, 1.0f);
-        ob_add_rect(&ob, bar_x, bar_y, bar_x + bar_w * fill, bar_y + 8.0f, 0.25f, 0.95f, 0.70f, 0.95f * a);
+        ob_add_rect(&compact ob, bar_x, bar_y, bar_x + bar_w * fill, bar_y + 8.0f, 0.25f, 0.95f, 0.70f, 0.95f * a);
     }
 
     return ob.count;

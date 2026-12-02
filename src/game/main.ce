@@ -44,7 +44,7 @@ typedef struct OverlayUBO {
 } OverlayUBO;
 
 /* Only the two linear resources that mutate/resize per frame need to be threaded */
-struct FrameState {
+compact struct FrameState {
     GpuTexture               depth;
     GpuTransferBuf<Unmapped> overlay_tb;
 };
@@ -86,7 +86,7 @@ static void draw_mesh_3d(
  *   3. RenderPass: 3D World (pipe3d) -> 2D Minimap & HUD Overlay (pipe2d)
  *   4. Submit GpuCmdBuf
  * ========================================================================= */
-linear choice {
+compact linear choice {
     Ok    { FrameState fs; };
     Error { FrameState fs; const char *msg; };
 }
@@ -206,7 +206,7 @@ render_frame(
     if (wf > 0.005f) {
         for (int i = 0; i < MAX_ENEMIES; i = i + 1) {
             if (!world->enemies[i].active) continue;
-            const Enemy *e = &world->enemies[i];
+            const Enemy *e = &compact world->enemies[i];
             Mat4 emat = mat4_trs(e->pos, e->yaw, one);
             if (e->kind == ENEMY_GRUNT) {
                 draw_mesh_3d(rp, meshes.grunt, emat, wf, wf, wf, 0.10f);
@@ -231,7 +231,7 @@ render_frame(
 
         for (int i = 0; i < MAX_BULLETS; i = i + 1) {
             if (!world->bullets[i].active) continue;
-            const Bullet *b = &world->bullets[i];
+            const Bullet *b = &compact world->bullets[i];
             if (b->is_enemy) {
                 Mat4 bmat = mat4_trs(b->pos, elapsed_s * 10.0f, vec3_make(1.4f, 1.4f, 0.7f));
                 draw_mesh_3d(rp, meshes.bullet, bmat, 1.0f * wf, 0.92f * wf, 0.15f * wf, 0.90f);
@@ -243,7 +243,7 @@ render_frame(
 
         for (int i = 0; i < MAX_PARTICLES; i = i + 1) {
             if (!world->particles[i].active) continue;
-            const Particle *p = &world->particles[i];
+            const Particle *p = &compact world->particles[i];
             float t = (p->max_life > 0.0f) ? (p->life / p->max_life) : 0.0f;
             float s = p->scale * t;
             if (s < 0.05f) continue;
@@ -276,7 +276,7 @@ render_frame(
 /* =========================================================================
  * Main Loop
  * ========================================================================= */
-linear choice {
+compact linear choice {
     Done  { FrameState fs; int frames; };
     Error { FrameState fs; const char *msg; };
 }
@@ -292,18 +292,18 @@ run_app_loop(
     int smoke_mode
 ) {
     SdlInputState input;
-    memset(&input, 0, sizeof(SdlInputState));
+    memset(&compact input, 0, sizeof(SdlInputState));
     input.win_w = 1280;
     input.win_h = 720;
 
     WorldState world;
-    world_init(&world, 0x2084CAFEu);
+    world_init(&compact world, 0x2084CAFEu);
     CameraState cam = camera_init(world.player_pos);
 
     HighScoreBoard board;
-    scores_load(&board);
+    scores_load(&compact board);
     GameSettings settings;
-    settings_load(&settings);
+    settings_load(&compact settings);
 
     int app_mode = APP_ATTRACT;
     int paused = 0;
@@ -322,8 +322,8 @@ run_app_loop(
     int frames = 0;
 
     while (!input.quit) {
-        sdl_input_begin_frame(&input);
-        sdl_poll_input(&input);
+        sdl_input_begin_frame(&compact input);
+        sdl_poll_input(&compact input);
 
         uint64_t now_ns = sdl_ticks_ns();
         float dt = (float)(now_ns - prev_ns) / 1000000000.0f;
@@ -341,7 +341,7 @@ run_app_loop(
             if (input.vol_up)   settings.volume = settings.volume + 10;
             if (settings.volume < 0) settings.volume = 0;
             if (settings.volume > 100) settings.volume = 100;
-            settings_save(&settings);
+            settings_save(&compact settings);
             vol_toast_timer = 1.6f;
             sdl_audio_play(audio, SFX_UI_TICK);
         }
@@ -356,12 +356,12 @@ run_app_loop(
         }
 
         float aspect = (input.win_h > 0) ? ((float)input.win_w / (float)input.win_h) : (16.0f / 9.0f);
-        Mat4 cur_vp = camera_view_proj(&cam, aspect);
+        Mat4 cur_vp = camera_view_proj(&compact cam, aspect);
 
         if (app_mode == APP_ATTRACT) {
             /* Start real game on Space, Enter, or Left Click (unless Help is open) */
             if (!show_help && (input.key_space || input.key_enter || input.mouse_clicked)) {
-                world_init(&world, (uint32_t)(now_ns & 0xFFFFFFFFu));
+                world_init(&compact world, (uint32_t)(now_ns & 0xFFFFFFFFu));
                 cam = camera_init(world.player_pos);
                 cam.mode = settings.view_mode;
                 sdl_set_relative_mouse(win, cam.mode == 1);
@@ -372,37 +372,37 @@ run_app_loop(
             } else if (!show_help) {
                 /* Auto-play demo underneath at 1/4 speed */
                 if (world.game_over) {
-                    world_init(&world, (uint32_t)((now_ns ^ 0x5A5A5A5Au) & 0xFFFFFFFFu));
+                    world_init(&compact world, (uint32_t)((now_ns ^ 0x5A5A5A5Au) & 0xFFFFFFFFu));
                 }
                 Vec3 ai_move;
                 Vec3 ai_aim;
                 int ai_fire = 0;
-                world_attract_ai(&world, &ai_move, &ai_aim, &ai_fire);
+                world_attract_ai(&compact world, &ai_move, &ai_aim, &ai_fire);
                 if (ai_fire && world.player_state == PLAYER_ALIVE) {
-                    world_fire_player(&world, ai_aim);
+                    world_fire_player(&compact world, ai_aim);
                 } else if (vec3_len(ai_move) > 0.05f && world.player_state == PLAYER_ALIVE) {
                     world.player_yaw = atan2f(-ai_move.x, -ai_move.z);
                 }
-                world_update(&world, ai_move, cur_vp, dt * 0.25f);
-                dispatch_world_sfx(audio, &world);
-                camera_update(&cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
+                world_update(&compact world, ai_move, cur_vp, dt * 0.25f);
+                dispatch_world_sfx(audio, &compact world);
+                camera_update(&compact cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
             }
         } else if (app_mode == APP_ENTER_INITIALS) {
             if (!show_help) {
                 /* Keep 1/4-speed attract demo playing underneath */
                 if (world.game_over) {
-                    world_init(&world, (uint32_t)((now_ns ^ 0xA5A5A5A5u) & 0xFFFFFFFFu));
+                    world_init(&compact world, (uint32_t)((now_ns ^ 0xA5A5A5A5u) & 0xFFFFFFFFu));
                 }
                 Vec3 ai_move;
                 Vec3 ai_aim;
                 int ai_fire = 0;
-                world_attract_ai(&world, &ai_move, &ai_aim, &ai_fire);
+                world_attract_ai(&compact world, &ai_move, &ai_aim, &ai_fire);
                 if (ai_fire && world.player_state == PLAYER_ALIVE) {
-                    world_fire_player(&world, ai_aim);
+                    world_fire_player(&compact world, ai_aim);
                 }
-                world_update(&world, ai_move, cur_vp, dt * 0.25f);
-                dispatch_world_sfx(audio, &world);
-                camera_update(&cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
+                world_update(&compact world, ai_move, cur_vp, dt * 0.25f);
+                dispatch_world_sfx(audio, &compact world);
+                camera_update(&compact cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
 
                 /* Onscreen 7x4 Latin letter grid navigation: WASD/Arrows or Mouse */
                 int row = picker_idx / PICKER_COLS;
@@ -440,7 +440,7 @@ run_app_loop(
                             entry_len = entry_len + 1;
                         }
                         entry_name[3] = '\0';
-                        scores_insert_and_save(&board, entry_name, pending_score);
+                        scores_insert_and_save(&compact board, entry_name, pending_score);
                         app_mode = APP_ATTRACT;
                     } else if (picker_idx >= 0 && picker_idx < 26) {
                         char picked = (char)('A' + picker_idx);
@@ -468,7 +468,7 @@ run_app_loop(
 
             if (!paused && !show_help) {
                 if (input.restart) {
-                    world_init(&world, (uint32_t)(now_ns & 0xFFFFFFFFu));
+                    world_init(&compact world, (uint32_t)(now_ns & 0xFFFFFFFFu));
                     cam = camera_init(world.player_pos);
                     cam.mode = settings.view_mode;
                     sdl_set_relative_mouse(win, cam.mode == 1);
@@ -477,7 +477,7 @@ run_app_loop(
                 if (input.toggle_camera) {
                     cam.mode = (cam.mode == 0) ? 1 : 0;
                     settings.view_mode = cam.mode;
-                    settings_save(&settings);
+                    settings_save(&compact settings);
                     sdl_set_relative_mouse(win, cam.mode == 1);
                     if (cam.mode == 1) {
                         cam.yaw = world.player_yaw;
@@ -486,7 +486,7 @@ run_app_loop(
                 }
 
                 if (cam.mode == 1 && world.player_state == PLAYER_ALIVE && world.wave_state == WAVE_ACTIVE) {
-                    camera_apply_mouse_look(&cam, input.mouse_dx, input.mouse_dy);
+                    camera_apply_mouse_look(&compact cam, input.mouse_dx, input.mouse_dy);
                     world.player_yaw = cam.yaw;
                 } else if (cam.mode == 1 && world.player_state == PLAYER_REFORMING) {
                     cam.yaw = 0.0f;
@@ -498,8 +498,8 @@ run_app_loop(
                 Vec3 move_dir = vec3_make(0.0f, 0.0f, 0.0f);
                 if (move_f != 0.0f || move_r != 0.0f) {
                     if (cam.mode == 1) {
-                        Vec3 fwd = camera_forward_xz(&cam);
-                        Vec3 rgt = camera_right_xz(&cam);
+                        Vec3 fwd = camera_forward_xz(&compact cam);
+                        Vec3 rgt = camera_right_xz(&compact cam);
                         move_dir = vec3_norm(vec3_add(vec3_scale(fwd, move_f), vec3_scale(rgt, move_r)));
                     } else {
                         move_dir = vec3_norm(vec3_make(move_r, 0.0f, -move_f));
@@ -516,14 +516,14 @@ run_app_loop(
                 if (!world.game_over && world.player_state == PLAYER_ALIVE && world.wave_state == WAVE_ACTIVE) {
                     if (cam.mode == 1) {
                         if (input.mouse_down || input.key_up) {
-                            world_fire_player(&world, camera_forward_xz(&cam));
+                            world_fire_player(&compact world, camera_forward_xz(&compact cam));
                         }
                     } else {
                         float ax = (float)(input.key_right - input.key_left);
                         float az = (float)(input.key_down - input.key_up);
                         if (ax != 0.0f || az != 0.0f) {
                             use_mouse_aim = 0;
-                            world_fire_player(&world, vec3_make(ax, 0.0f, az));
+                            world_fire_player(&compact world, vec3_make(ax, 0.0f, az));
                         } else {
                             if (input.mouse_moved || input.mouse_down) {
                                 use_mouse_aim = 1;
@@ -536,7 +536,7 @@ run_app_loop(
                                     if (vec3_len(aim) > 0.1f) {
                                         world.player_yaw = atan2f(-aim.x, -aim.z);
                                         if (input.mouse_down) {
-                                            world_fire_player(&world, aim);
+                                            world_fire_player(&compact world, aim);
                                         }
                                     }
                                 }
@@ -545,9 +545,9 @@ run_app_loop(
                     }
                 }
 
-                world_update(&world, move_dir, cur_vp, dt);
-                dispatch_world_sfx(audio, &world);
-                camera_update(&cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
+                world_update(&compact world, move_dir, cur_vp, dt);
+                dispatch_world_sfx(audio, &compact world);
+                camera_update(&compact cam, world.player_pos, world_arena_half_w(), world_arena_half_h());
 
                 /* Transition out of play when all lives are exhausted */
                 if (world.game_over) {
@@ -555,9 +555,9 @@ run_app_loop(
                     paused = 0;
                     sdl_set_relative_mouse(win, false);
                     cam = camera_init(vec3_make(0.0f, 0.0f, 0.0f));
-                    world_init(&world, (uint32_t)((now_ns ^ 0x1337C0DEu) & 0xFFFFFFFFu));
+                    world_init(&compact world, (uint32_t)((now_ns ^ 0x1337C0DEu) & 0xFFFFFFFFu));
 
-                    if (scores_qualifies(&board, pending_score)) {
+                    if (scores_qualifies(&compact board, pending_score)) {
                         entry_len = 0;
                         picker_idx = 0;
                         app_mode = APP_ENTER_INITIALS;
@@ -597,8 +597,8 @@ run_app_loop(
         }
 
         render_frame.Result fr = render_frame(
-            dev, win, fs, pipe3d, pipe2d, overlay_vb, meshes, &cam, &world,
-            &board, app_mode, paused, show_help, settings.volume, vol_toast_timer,
+            dev, win, fs, pipe3d, pipe2d, overlay_vb, meshes, &compact cam, &compact world,
+            &compact board, app_mode, paused, show_help, settings.volume, vol_toast_timer,
             entry_name, entry_len, picker_idx, pending_score, elapsed_s
         );
         switch (fr) {

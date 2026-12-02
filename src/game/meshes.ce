@@ -12,17 +12,17 @@ typedef struct Vertex3D {
     float r;  float g;  float b;  float a;
 } Vertex3D;
 
-typedef struct MeshBuilder {
+compact struct MeshBuilder {
     Vertex3D *verts;
     uint16_t *indices;
     uint32_t  vcount;
     uint32_t  vcap;
     uint32_t  icount;
     uint32_t  icap;
-} MeshBuilder;
+};
 
 /* Contagiously linear GPU mesh (ZERO Owner/View split — drawn via `borrow GpuMesh`!) */
-struct GpuMesh {
+compact struct GpuMesh {
     GpuBuffer vb;
     GpuBuffer ib;
     uint32_t  index_count;
@@ -177,7 +177,7 @@ mesh_upload.Result build_mesh_arena(borrow GpuDevice dev, float half_w, float ha
     Vec3 f1 = vec3_make( half_w, 0.0f,  half_h);
     Vec3 f2 = vec3_make( half_w, 0.0f, -half_h);
     Vec3 f3 = vec3_make(-half_w, 0.0f, -half_h);
-    mb_add_quad(&mb, f0, f1, f2, f3, 0.07f, 0.08f, 0.12f, 1.0f);
+    mb_add_quad(&compact mb, f0, f1, f2, f3, 0.07f, 0.08f, 0.12f, 1.0f);
 
     /* Subtle sub-grid lines every 4 units */
     float y_grid = 0.02f;
@@ -189,7 +189,7 @@ mesh_upload.Result build_mesh_arena(borrow GpuDevice dev, float half_w, float ha
         float cr = is_sector ? 0.18f : 0.11f;
         float cg = is_sector ? 0.45f : 0.14f;
         float cb = is_sector ? 0.72f : 0.22f;
-        mb_add_quad(&mb,
+        mb_add_quad(&compact mb,
             vec3_make(x - w, y_grid,  half_h),
             vec3_make(x + w, y_grid,  half_h),
             vec3_make(x + w, y_grid, -half_h),
@@ -203,7 +203,7 @@ mesh_upload.Result build_mesh_arena(borrow GpuDevice dev, float half_w, float ha
         float cr = is_sector ? 0.18f : 0.11f;
         float cg = is_sector ? 0.45f : 0.14f;
         float cb = is_sector ? 0.72f : 0.22f;
-        mb_add_quad(&mb,
+        mb_add_quad(&compact mb,
             vec3_make(-half_w, y_grid, z + w),
             vec3_make( half_w, y_grid, z + w),
             vec3_make( half_w, y_grid, z - w),
@@ -215,105 +215,105 @@ mesh_upload.Result build_mesh_arena(borrow GpuDevice dev, float half_w, float ha
     float wt = 0.8f;
     float wh = 1.4f;
     /* North (-Z) and South (+Z) walls */
-    mb_add_box(&mb, 0.0f, wh * 0.5f, -half_h - wt * 0.5f, half_w + wt, wh * 0.5f, wt * 0.5f, 0.16f, 0.22f, 0.34f);
-    mb_add_box(&mb, 0.0f, wh + 0.12f, -half_h - wt * 0.5f, half_w + wt, 0.12f, wt * 0.55f, 0.20f, 0.85f, 1.00f);
-    mb_add_box(&mb, 0.0f, wh * 0.5f,  half_h + wt * 0.5f, half_w + wt, wh * 0.5f, wt * 0.5f, 0.16f, 0.22f, 0.34f);
-    mb_add_box(&mb, 0.0f, wh + 0.12f,  half_h + wt * 0.5f, half_w + wt, 0.12f, wt * 0.55f, 0.20f, 0.85f, 1.00f);
+    mb_add_box(&compact mb, 0.0f, wh * 0.5f, -half_h - wt * 0.5f, half_w + wt, wh * 0.5f, wt * 0.5f, 0.16f, 0.22f, 0.34f);
+    mb_add_box(&compact mb, 0.0f, wh + 0.12f, -half_h - wt * 0.5f, half_w + wt, 0.12f, wt * 0.55f, 0.20f, 0.85f, 1.00f);
+    mb_add_box(&compact mb, 0.0f, wh * 0.5f,  half_h + wt * 0.5f, half_w + wt, wh * 0.5f, wt * 0.5f, 0.16f, 0.22f, 0.34f);
+    mb_add_box(&compact mb, 0.0f, wh + 0.12f,  half_h + wt * 0.5f, half_w + wt, 0.12f, wt * 0.55f, 0.20f, 0.85f, 1.00f);
     /* West (-X) and East (+X) walls */
-    mb_add_box(&mb, -half_w - wt * 0.5f, wh * 0.5f, 0.0f, wt * 0.5f, wh * 0.5f, half_h, 0.16f, 0.22f, 0.34f);
-    mb_add_box(&mb, -half_w - wt * 0.5f, wh + 0.12f, 0.0f, wt * 0.55f, 0.12f, half_h, 0.20f, 0.85f, 1.00f);
-    mb_add_box(&mb,  half_w + wt * 0.5f, wh * 0.5f, 0.0f, wt * 0.5f, wh * 0.5f, half_h, 0.16f, 0.22f, 0.34f);
-    mb_add_box(&mb,  half_w + wt * 0.5f, wh + 0.12f, 0.0f, wt * 0.55f, 0.12f, half_h, 0.20f, 0.85f, 1.00f);
+    mb_add_box(&compact mb, -half_w - wt * 0.5f, wh * 0.5f, 0.0f, wt * 0.5f, wh * 0.5f, half_h, 0.16f, 0.22f, 0.34f);
+    mb_add_box(&compact mb, -half_w - wt * 0.5f, wh + 0.12f, 0.0f, wt * 0.55f, 0.12f, half_h, 0.20f, 0.85f, 1.00f);
+    mb_add_box(&compact mb,  half_w + wt * 0.5f, wh * 0.5f, 0.0f, wt * 0.5f, wh * 0.5f, half_h, 0.16f, 0.22f, 0.34f);
+    mb_add_box(&compact mb,  half_w + wt * 0.5f, wh + 0.12f, 0.0f, wt * 0.55f, 0.12f, half_h, 0.20f, 0.85f, 1.00f);
 
-    return mesh_upload(dev, &mb);
+    return mesh_upload(dev, &compact mb);
 }
 
 /* Player: cyan/white hero with glowing visor and twin side blaster pods */
 mesh_upload.Result build_mesh_player(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     /* Lower boots / base */
-    mb_add_box(&mb, -0.22f, 0.25f, 0.0f, 0.16f, 0.25f, 0.20f, 0.15f, 0.55f, 0.80f);
-    mb_add_box(&mb,  0.22f, 0.25f, 0.0f, 0.16f, 0.25f, 0.20f, 0.15f, 0.55f, 0.80f);
+    mb_add_box(&compact mb, -0.22f, 0.25f, 0.0f, 0.16f, 0.25f, 0.20f, 0.15f, 0.55f, 0.80f);
+    mb_add_box(&compact mb,  0.22f, 0.25f, 0.0f, 0.16f, 0.25f, 0.20f, 0.15f, 0.55f, 0.80f);
     /* Torso */
-    mb_add_box(&mb, 0.0f, 0.90f, 0.0f, 0.42f, 0.45f, 0.30f, 0.20f, 0.88f, 1.00f);
+    mb_add_box(&compact mb, 0.0f, 0.90f, 0.0f, 0.42f, 0.45f, 0.30f, 0.20f, 0.88f, 1.00f);
     /* Head + glowing visor facing -Z (forward) */
-    mb_add_box(&mb, 0.0f, 1.58f, 0.0f, 0.28f, 0.26f, 0.28f, 0.92f, 0.96f, 1.00f);
-    mb_add_box(&mb, 0.0f, 1.60f, -0.24f, 0.24f, 0.10f, 0.10f, 0.10f, 1.00f, 0.95f);
+    mb_add_box(&compact mb, 0.0f, 1.58f, 0.0f, 0.28f, 0.26f, 0.28f, 0.92f, 0.96f, 1.00f);
+    mb_add_box(&compact mb, 0.0f, 1.60f, -0.24f, 0.24f, 0.10f, 0.10f, 0.10f, 1.00f, 0.95f);
     /* Twin forward blaster pods */
-    mb_add_box(&mb, -0.58f, 0.92f, -0.22f, 0.14f, 0.16f, 0.46f, 0.85f, 0.92f, 1.00f);
-    mb_add_box(&mb,  0.58f, 0.92f, -0.22f, 0.14f, 0.16f, 0.46f, 0.85f, 0.92f, 1.00f);
-    return mesh_upload(dev, &mb);
+    mb_add_box(&compact mb, -0.58f, 0.92f, -0.22f, 0.14f, 0.16f, 0.46f, 0.85f, 0.92f, 1.00f);
+    mb_add_box(&compact mb,  0.58f, 0.92f, -0.22f, 0.14f, 0.16f, 0.46f, 0.85f, 0.92f, 1.00f);
+    return mesh_upload(dev, &compact mb);
 }
 
 /* Grunt: angular crimson chaser with dark steel shoulders and bright red core */
 mesh_upload.Result build_mesh_grunt(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     /* Chassis */
-    mb_add_box(&mb, 0.0f, 0.55f, 0.0f, 0.36f, 0.55f, 0.32f, 0.85f, 0.16f, 0.20f);
+    mb_add_box(&compact mb, 0.0f, 0.55f, 0.0f, 0.36f, 0.55f, 0.32f, 0.85f, 0.16f, 0.20f);
     /* Broad shoulders */
-    mb_add_box(&mb, 0.0f, 1.15f, 0.0f, 0.62f, 0.22f, 0.38f, 0.26f, 0.24f, 0.30f);
+    mb_add_box(&compact mb, 0.0f, 1.15f, 0.0f, 0.62f, 0.22f, 0.38f, 0.26f, 0.24f, 0.30f);
     /* Glowing red eye/core */
-    mb_add_octa(&mb, 0.0f, 1.48f, 0.0f, 0.30f, 0.32f, 0.30f, 1.00f, 0.22f, 0.18f);
-    return mesh_upload(dev, &mb);
+    mb_add_octa(&compact mb, 0.0f, 1.48f, 0.0f, 0.30f, 0.32f, 0.30f, 1.00f, 0.22f, 0.18f);
+    return mesh_upload(dev, &compact mb);
 }
 
 /* Hulk: tall, bulky indestructible green/bronze twin-pillar monolith */
 mesh_upload.Result build_mesh_hulk(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     /* Heavy body */
-    mb_add_box(&mb, 0.0f, 1.05f, 0.0f, 0.72f, 1.05f, 0.58f, 0.18f, 0.78f, 0.28f);
+    mb_add_box(&compact mb, 0.0f, 1.05f, 0.0f, 0.72f, 1.05f, 0.58f, 0.18f, 0.78f, 0.28f);
     /* Twin armored shoulder pillars */
-    mb_add_box(&mb, -0.78f, 1.45f, 0.0f, 0.28f, 0.75f, 0.48f, 0.65f, 0.50f, 0.20f);
-    mb_add_box(&mb,  0.78f, 1.45f, 0.0f, 0.28f, 0.75f, 0.48f, 0.65f, 0.50f, 0.20f);
+    mb_add_box(&compact mb, -0.78f, 1.45f, 0.0f, 0.28f, 0.75f, 0.48f, 0.65f, 0.50f, 0.20f);
+    mb_add_box(&compact mb,  0.78f, 1.45f, 0.0f, 0.28f, 0.75f, 0.48f, 0.65f, 0.50f, 0.20f);
     /* Angry visor brow */
-    mb_add_box(&mb, 0.0f, 1.78f, -0.52f, 0.52f, 0.16f, 0.16f, 0.95f, 1.00f, 0.20f);
-    return mesh_upload(dev, &mb);
+    mb_add_box(&compact mb, 0.0f, 1.78f, -0.52f, 0.52f, 0.16f, 0.16f, 0.95f, 1.00f, 0.20f);
+    return mesh_upload(dev, &compact mb);
 }
 
 /* Electrode: tall amber/orange double-pyramid crystal spire */
 mesh_upload.Result build_mesh_electrode(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
-    mb_add_box(&mb, 0.0f, 0.18f, 0.0f, 0.42f, 0.18f, 0.42f, 0.55f, 0.28f, 0.10f);
-    mb_add_octa(&mb, 0.0f, 1.15f, 0.0f, 0.42f, 0.98f, 0.42f, 1.00f, 0.58f, 0.10f);
-    return mesh_upload(dev, &mb);
+    mb_add_box(&compact mb, 0.0f, 0.18f, 0.0f, 0.42f, 0.18f, 0.42f, 0.55f, 0.28f, 0.10f);
+    mb_add_octa(&compact mb, 0.0f, 1.15f, 0.0f, 0.42f, 0.98f, 0.42f, 1.00f, 0.58f, 0.10f);
+    return mesh_upload(dev, &compact mb);
 }
 
 /* Spheroid: floating magenta octahedron with violet cross-ring */
 mesh_upload.Result build_mesh_spheroid(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
-    mb_add_octa(&mb, 0.0f, 1.10f, 0.0f, 0.68f, 0.68f, 0.68f, 0.95f, 0.18f, 0.85f);
-    mb_add_box(&mb, 0.0f, 1.10f, 0.0f, 0.92f, 0.10f, 0.20f, 0.55f, 0.15f, 0.95f);
-    mb_add_box(&mb, 0.0f, 1.10f, 0.0f, 0.20f, 0.10f, 0.92f, 0.55f, 0.15f, 0.95f);
-    return mesh_upload(dev, &mb);
+    mb_add_octa(&compact mb, 0.0f, 1.10f, 0.0f, 0.68f, 0.68f, 0.68f, 0.95f, 0.18f, 0.85f);
+    mb_add_box(&compact mb, 0.0f, 1.10f, 0.0f, 0.92f, 0.10f, 0.20f, 0.55f, 0.15f, 0.95f);
+    mb_add_box(&compact mb, 0.0f, 1.10f, 0.0f, 0.20f, 0.10f, 0.92f, 0.55f, 0.15f, 0.95f);
+    return mesh_upload(dev, &compact mb);
 }
 
 /* Enforcer: spiky electric-yellow / purple diamond drone */
 mesh_upload.Result build_mesh_enforcer(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
-    mb_add_octa(&mb, 0.0f, 0.95f, 0.0f, 0.52f, 0.62f, 0.52f, 1.00f, 0.92f, 0.18f);
-    mb_add_box(&mb, 0.0f, 0.95f, 0.0f, 0.78f, 0.14f, 0.14f, 0.65f, 0.20f, 0.95f);
-    return mesh_upload(dev, &mb);
+    mb_add_octa(&compact mb, 0.0f, 0.95f, 0.0f, 0.52f, 0.62f, 0.52f, 1.00f, 0.92f, 0.18f);
+    mb_add_box(&compact mb, 0.0f, 0.95f, 0.0f, 0.78f, 0.14f, 0.14f, 0.65f, 0.20f, 0.95f);
+    return mesh_upload(dev, &compact mb);
 }
 
 /* Human: slender sky-blue / white rescue figurine */
 mesh_upload.Result build_mesh_human(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
-    mb_add_box(&mb, 0.0f, 0.65f, 0.0f, 0.24f, 0.65f, 0.18f, 0.35f, 0.78f, 1.00f);
-    mb_add_box(&mb, 0.0f, 1.48f, 0.0f, 0.20f, 0.20f, 0.20f, 0.98f, 0.95f, 0.90f);
-    return mesh_upload(dev, &mb);
+    mb_add_box(&compact mb, 0.0f, 0.65f, 0.0f, 0.24f, 0.65f, 0.18f, 0.35f, 0.78f, 1.00f);
+    mb_add_box(&compact mb, 0.0f, 1.48f, 0.0f, 0.20f, 0.20f, 0.20f, 0.98f, 0.95f, 0.90f);
+    return mesh_upload(dev, &compact mb);
 }
 
 /* Bullet / Plasma Bolt: stretched bright prism */
 mesh_upload.Result build_mesh_bullet(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
-    mb_add_octa(&mb, 0.0f, 0.85f, 0.0f, 0.16f, 0.16f, 0.55f, 1.00f, 1.00f, 1.00f);
-    return mesh_upload(dev, &mb);
+    mb_add_octa(&compact mb, 0.0f, 0.85f, 0.0f, 0.16f, 0.16f, 0.55f, 1.00f, 1.00f, 1.00f);
+    return mesh_upload(dev, &compact mb);
 }
 
 /* =========================================================================
  * Composite Linear Bundle for All Game Meshes (ZERO Owner/View Split!)
  * ========================================================================= */
-struct GameMeshes {
+compact struct GameMeshes {
     GpuMesh arena;
     GpuMesh player;
     GpuMesh grunt;
