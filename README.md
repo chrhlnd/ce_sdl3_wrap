@@ -4,7 +4,7 @@ A reusable, zero-cost **SDL3 + SDL3 GPU API** linear-type wrapper written in **[
 
 ## Highlights
 - **Linear SDL3 Wrapper (`src/sdl3/`)**:
-  - 100% pure linear `SdlCtx`, `SdlWindow<Unclaimed, Claimed>`, `GpuDevice`, `GpuBuffer`, `GpuTexture`, `GpuPipeline`, `GpuShader`, and `SdlAudio` using CE's `borrow` parameters and v0.2.13 `borrow(dev)` **dependent linear resources** (zero `*Owner`/`*Ref`/`*View` aliasing anywhere, statically enforced parent-child LIFO teardown order and owner-matched destructors)
+  - 100% pure linear `SdlCtx`, `SdlWindow<Unclaimed, Claimed>`, `GpuDevice`, `GpuBuffer`, `GpuTexture`, `GpuPipeline`, `GpuShader`, and `SdlAudio` using CE's `borrow` parameters, v0.2.14 explicit `linear` locals/fields/params/returns, and `borrow(dev)` **dependent linear resources** (zero `*Owner`/`*Ref`/`*View` aliasing anywhere, statically enforced parent-child LIFO teardown order and owner-matched destructors)
   - Pure consume-and-return `GpuCmdBuf` -> `GpuRenderPass` / `GpuCopyPass` -> `GpuCmdBuf` using `clone()` sacrifice and thin private raw-C descriptor shims
   - `GpuTransferBuf<Unmapped, Mapped>` returning `borrow []uint8_t` spans tied to `GpuDevice`
   - Opt-in `compact` structs with narrow `bool`/`uint8_t` flags and explicit `&compact` references (keeping GPU/HLSL ABI structs unadorned)

@@ -30,7 +30,7 @@ sdl_init_video(void) {
     return Ok { .ctx = SdlCtx { .active = 1 } };
 }
 
-void sdl_quit(SdlCtx ctx) {
+void sdl_quit(linear SdlCtx ctx) {
     SDL_Quit();
     forget(ctx);
 }

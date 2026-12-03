@@ -87,12 +87,12 @@ sdl_audio_create(void) {
 }
 
 /* Silent fallback when no audio playback device is available */
-SdlAudio sdl_audio_create_silent(void) {
+linear SdlAudio sdl_audio_create_silent(void) {
     memset(g_voices, 0, sizeof(g_voices));
     return SdlAudio { .stream = NULL };
 }
 
-void sdl_audio_destroy(SdlAudio audio) {
+void sdl_audio_destroy(linear SdlAudio audio) {
     if (audio.stream != NULL) {
         SDL_DestroyAudioStream(audio.stream);
     }

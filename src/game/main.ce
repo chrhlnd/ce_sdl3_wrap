@@ -93,7 +93,7 @@ borrow(dev) compact linear choice {
 render_frame(
     borrow GpuDevice dev,
     borrow SdlWindow<Claimed> win,
-    borrow(dev) FrameState fs,
+    borrow(dev) linear FrameState fs,
     borrow GpuPipeline pipe3d,
     borrow GpuPipeline pipe2d,
     borrow GpuBuffer overlay_vb,
@@ -284,7 +284,7 @@ run_app_loop(
     borrow GpuDevice dev,
     borrow SdlAudio audio,
     borrow SdlWindow<Claimed> win,
-    borrow(dev) FrameState fs,
+    borrow(dev) linear FrameState fs,
     borrow GpuPipeline pipe3d,
     borrow GpuPipeline pipe2d,
     borrow GpuBuffer overlay_vb,

@@ -122,7 +122,7 @@ sdl_create_window(const char *title, int w, int h) {
     return Ok { .win = SdlWindow<Unclaimed>{ .ptr = p } };
 }
 
-void sdl_destroy_window(SdlWindow<Unclaimed> win) {
+void sdl_destroy_window(linear SdlWindow<Unclaimed> win) {
     SDL_DestroyWindow(win.ptr);
     forget(win);
 }
@@ -155,7 +155,7 @@ gpu_create_device(bool debug_mode) {
     return Ok { .dev = GpuDevice { .ptr = d } };
 }
 
-void gpu_destroy_device(GpuDevice dev) {
+void gpu_destroy_device(linear GpuDevice dev) {
     SDL_DestroyGPUDevice(dev.ptr);
     forget(dev);
 }
@@ -169,7 +169,7 @@ linear choice {
     Ok    { SdlWindow<Claimed>   win; };
     Error { SdlWindow<Unclaimed> win; const char *msg; };
 }
-gpu_claim_window(borrow GpuDevice dev, SdlWindow<Unclaimed> win) {
+gpu_claim_window(borrow GpuDevice dev, linear SdlWindow<Unclaimed> win) {
     if (!SDL_ClaimWindowForGPUDevice(dev.ptr, win.ptr)) {
         return Error { .win = win, .msg = SDL_GetError() };
     }
@@ -180,7 +180,7 @@ gpu_claim_window(borrow GpuDevice dev, SdlWindow<Unclaimed> win) {
     return Ok { .win = transition(win, SdlWindow<Claimed>) };
 }
 
-SdlWindow<Unclaimed> gpu_release_window(borrow GpuDevice dev, SdlWindow<Claimed> win) {
+linear SdlWindow<Unclaimed> gpu_release_window(borrow GpuDevice dev, linear SdlWindow<Claimed> win) {
     SDL_ReleaseWindowFromGPUDevice(dev.ptr, win.ptr);
     return transition(win, SdlWindow<Unclaimed>);
 }
@@ -263,7 +263,7 @@ choice {
     Ok    {};
     Error { const char *msg; };
 }
-gpu_submit_cmd_buf(GpuCmdBuf cb) {
+gpu_submit_cmd_buf(linear GpuCmdBuf cb) {
     bool ok = SDL_SubmitGPUCommandBuffer(cb.ptr);
     forget(cb);
     if (!ok) {
@@ -272,7 +272,7 @@ gpu_submit_cmd_buf(GpuCmdBuf cb) {
     return Ok {};
 }
 
-void gpu_cancel_cmd_buf(GpuCmdBuf cb) {
+void gpu_cancel_cmd_buf(linear GpuCmdBuf cb) {
     SDL_CancelGPUCommandBuffer(cb.ptr);
     forget(cb);
 }
@@ -282,7 +282,7 @@ linear choice {
     Minimized { GpuCmdBuf cb; };
     Error     { GpuCmdBuf cb; const char *msg; };
 }
-gpu_acquire_swapchain(GpuCmdBuf cb, borrow SdlWindow<Claimed> win) {
+gpu_acquire_swapchain(linear GpuCmdBuf cb, borrow SdlWindow<Claimed> win) {
     SDL_GPUTexture *tex = NULL;
     uint32_t w = 0;
     uint32_t h = 0;
@@ -364,7 +364,7 @@ linear choice {
     Error { GpuCmdBuf cb; const char *msg; };
 }
 gpu_begin_render_pass_3d(
-    GpuCmdBuf cb,
+    linear GpuCmdBuf cb,
     GpuSwapchainTex tex,
     borrow GpuTexture depth,
     float r, float g, float b, float a
@@ -377,7 +377,7 @@ gpu_begin_render_pass_3d(
     return Ok { .rp = GpuRenderPass { .cb_ptr = clone(cb.ptr), .rp_ptr = rp } };
 }
 
-GpuCmdBuf gpu_end_render_pass(GpuRenderPass rp) {
+linear GpuCmdBuf gpu_end_render_pass(linear GpuRenderPass rp) {
     SDL_EndGPURenderPass(rp.rp_ptr);
     defer forget(rp);
     return GpuCmdBuf { .ptr = clone(rp.cb_ptr) };
@@ -445,7 +445,7 @@ gpu_create_index_buffer(borrow GpuDevice dev, uint32_t size) {
     return Ok { .buf = GpuBuffer { .ptr = b, .size = size } };
 }
 
-void gpu_release_buffer(borrow GpuDevice dev, borrow(dev) GpuBuffer buf) {
+void gpu_release_buffer(borrow GpuDevice dev, borrow(dev) linear GpuBuffer buf) {
     SDL_ReleaseGPUBuffer(dev.ptr, buf.ptr);
     forget(buf);
 }
@@ -471,7 +471,7 @@ gpu_create_depth_texture(borrow GpuDevice dev, uint32_t w, uint32_t h) {
     return Ok { .tex = GpuTexture { .ptr = t, .w = w, .h = h } };
 }
 
-void gpu_release_texture(borrow GpuDevice dev, borrow(dev) GpuTexture tex) {
+void gpu_release_texture(borrow GpuDevice dev, borrow(dev) linear GpuTexture tex) {
     SDL_ReleaseGPUTexture(dev.ptr, tex.ptr);
     forget(tex);
 }
@@ -496,7 +496,7 @@ gpu_create_shader_dxil(borrow GpuDevice dev, const []uint8_t code, int is_fragme
     return Ok { .shader = GpuShader { .ptr = s } };
 }
 
-void gpu_release_shader(borrow GpuDevice dev, borrow(dev) GpuShader s) {
+void gpu_release_shader(borrow GpuDevice dev, borrow(dev) linear GpuShader s) {
     SDL_ReleaseGPUShader(dev.ptr, s.ptr);
     forget(s);
 }
@@ -669,7 +669,7 @@ gpu_create_pipeline_2d(
     return Ok { .pipe = GpuPipeline { .ptr = p } };
 }
 
-void gpu_release_pipeline(borrow GpuDevice dev, borrow(dev) GpuPipeline pipe) {
+void gpu_release_pipeline(borrow GpuDevice dev, borrow(dev) linear GpuPipeline pipe) {
     SDL_ReleaseGPUGraphicsPipeline(dev.ptr, pipe.ptr);
     forget(pipe);
 }
@@ -693,7 +693,7 @@ gpu_create_upload_transfer_buf(borrow GpuDevice dev, uint32_t size) {
     return Ok { .tb = GpuTransferBuf<Unmapped>{ .ptr = tb, .size = size } };
 }
 
-void gpu_release_transfer_buf(borrow GpuDevice dev, borrow(dev) GpuTransferBuf<Unmapped> tb) {
+void gpu_release_transfer_buf(borrow GpuDevice dev, borrow(dev) linear GpuTransferBuf<Unmapped> tb) {
     SDL_ReleaseGPUTransferBuffer(dev.ptr, tb.ptr);
     forget(tb);
 }
@@ -702,7 +702,7 @@ borrow(dev) linear choice {
     Ok    { GpuTransferBuf<Mapped>   tb; borrow []uint8_t bytes; };
     Error { GpuTransferBuf<Unmapped> tb; const char *msg; };
 }
-gpu_map_transfer_buf(borrow GpuDevice dev, borrow(dev) GpuTransferBuf<Unmapped> tb, bool cycle) {
+gpu_map_transfer_buf(borrow GpuDevice dev, borrow(dev) linear GpuTransferBuf<Unmapped> tb, bool cycle) {
     void *p = SDL_MapGPUTransferBuffer(dev.ptr, tb.ptr, cycle);
     if (p == NULL) {
         return Error { .tb = tb, .msg = SDL_GetError() };
@@ -714,7 +714,7 @@ gpu_map_transfer_buf(borrow GpuDevice dev, borrow(dev) GpuTransferBuf<Unmapped> 
     };
 }
 
-borrow(dev) GpuTransferBuf<Unmapped> gpu_unmap_transfer_buf(borrow GpuDevice dev, borrow(dev) GpuTransferBuf<Mapped> tb) {
+borrow(dev) linear GpuTransferBuf<Unmapped> gpu_unmap_transfer_buf(borrow GpuDevice dev, borrow(dev) linear GpuTransferBuf<Mapped> tb) {
     SDL_UnmapGPUTransferBuffer(dev.ptr, tb.ptr);
     return transition(tb, GpuTransferBuf<Unmapped>);
 }
@@ -723,7 +723,7 @@ linear choice {
     Ok    { GpuCopyPass cp; };
     Error { GpuCmdBuf cb; const char *msg; };
 }
-gpu_begin_copy_pass(GpuCmdBuf cb) {
+gpu_begin_copy_pass(linear GpuCmdBuf cb) {
     SDL_GPUCopyPass *cp = SDL_BeginGPUCopyPass(cb.ptr);
     if (cp == NULL) {
         return Error { .cb = cb, .msg = SDL_GetError() };
@@ -732,7 +732,7 @@ gpu_begin_copy_pass(GpuCmdBuf cb) {
     return Ok { .cp = GpuCopyPass { .cb_ptr = clone(cb.ptr), .cp_ptr = cp } };
 }
 
-GpuCmdBuf gpu_end_copy_pass(GpuCopyPass cp) {
+linear GpuCmdBuf gpu_end_copy_pass(linear GpuCopyPass cp) {
     SDL_EndGPUCopyPass(cp.cp_ptr);
     defer forget(cp);
     return GpuCmdBuf { .ptr = clone(cp.cb_ptr) };
@@ -745,8 +745,8 @@ borrow(dev) linear choice {
 }
 gpu_cmd_upload_dynamic(
     borrow GpuDevice dev,
-    GpuCmdBuf cb,
-    borrow(dev) GpuTransferBuf<Unmapped> tb,
+    linear GpuCmdBuf cb,
+    borrow(dev) linear GpuTransferBuf<Unmapped> tb,
     borrow GpuBuffer dst,
     const []uint8_t data
 ) {

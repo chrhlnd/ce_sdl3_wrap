@@ -28,7 +28,7 @@ compact struct GpuMesh {
     uint32_t         index_count;
 };
 
-void gpu_destroy_mesh(borrow GpuDevice dev, borrow(dev) GpuMesh m) {
+void gpu_destroy_mesh(borrow GpuDevice dev, borrow(dev) linear GpuMesh m) {
     gpu_release_buffer(dev, m.vb);
     gpu_release_buffer(dev, m.ib);
 }
@@ -169,7 +169,7 @@ static MeshBuilder mb_reset(void) {
 }
 
 /* 96 x 54 arena (3x3 sectors of 32 x 18), centered at origin */
-borrow(dev) mesh_upload.Result build_mesh_arena(borrow GpuDevice dev, float half_w, float half_h) {
+borrow(dev) linear mesh_upload.Result build_mesh_arena(borrow GpuDevice dev, float half_w, float half_h) {
     MeshBuilder mb = mb_reset();
 
     /* Dark slate floor */
@@ -229,7 +229,7 @@ borrow(dev) mesh_upload.Result build_mesh_arena(borrow GpuDevice dev, float half
 }
 
 /* Player: cyan/white hero with glowing visor and twin side blaster pods */
-borrow(dev) mesh_upload.Result build_mesh_player(borrow GpuDevice dev) {
+borrow(dev) linear mesh_upload.Result build_mesh_player(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     /* Lower boots / base */
     mb_add_box(&compact mb, -0.22f, 0.25f, 0.0f, 0.16f, 0.25f, 0.20f, 0.15f, 0.55f, 0.80f);
@@ -246,7 +246,7 @@ borrow(dev) mesh_upload.Result build_mesh_player(borrow GpuDevice dev) {
 }
 
 /* Grunt: angular crimson chaser with dark steel shoulders and bright red core */
-borrow(dev) mesh_upload.Result build_mesh_grunt(borrow GpuDevice dev) {
+borrow(dev) linear mesh_upload.Result build_mesh_grunt(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     /* Chassis */
     mb_add_box(&compact mb, 0.0f, 0.55f, 0.0f, 0.36f, 0.55f, 0.32f, 0.85f, 0.16f, 0.20f);
@@ -258,7 +258,7 @@ borrow(dev) mesh_upload.Result build_mesh_grunt(borrow GpuDevice dev) {
 }
 
 /* Hulk: tall, bulky indestructible green/bronze twin-pillar monolith */
-borrow(dev) mesh_upload.Result build_mesh_hulk(borrow GpuDevice dev) {
+borrow(dev) linear mesh_upload.Result build_mesh_hulk(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     /* Heavy body */
     mb_add_box(&compact mb, 0.0f, 1.05f, 0.0f, 0.72f, 1.05f, 0.58f, 0.18f, 0.78f, 0.28f);
@@ -271,7 +271,7 @@ borrow(dev) mesh_upload.Result build_mesh_hulk(borrow GpuDevice dev) {
 }
 
 /* Electrode: tall amber/orange double-pyramid crystal spire */
-borrow(dev) mesh_upload.Result build_mesh_electrode(borrow GpuDevice dev) {
+borrow(dev) linear mesh_upload.Result build_mesh_electrode(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     mb_add_box(&compact mb, 0.0f, 0.18f, 0.0f, 0.42f, 0.18f, 0.42f, 0.55f, 0.28f, 0.10f);
     mb_add_octa(&compact mb, 0.0f, 1.15f, 0.0f, 0.42f, 0.98f, 0.42f, 1.00f, 0.58f, 0.10f);
@@ -279,7 +279,7 @@ borrow(dev) mesh_upload.Result build_mesh_electrode(borrow GpuDevice dev) {
 }
 
 /* Spheroid: floating magenta octahedron with violet cross-ring */
-borrow(dev) mesh_upload.Result build_mesh_spheroid(borrow GpuDevice dev) {
+borrow(dev) linear mesh_upload.Result build_mesh_spheroid(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     mb_add_octa(&compact mb, 0.0f, 1.10f, 0.0f, 0.68f, 0.68f, 0.68f, 0.95f, 0.18f, 0.85f);
     mb_add_box(&compact mb, 0.0f, 1.10f, 0.0f, 0.92f, 0.10f, 0.20f, 0.55f, 0.15f, 0.95f);
@@ -288,7 +288,7 @@ borrow(dev) mesh_upload.Result build_mesh_spheroid(borrow GpuDevice dev) {
 }
 
 /* Enforcer: spiky electric-yellow / purple diamond drone */
-borrow(dev) mesh_upload.Result build_mesh_enforcer(borrow GpuDevice dev) {
+borrow(dev) linear mesh_upload.Result build_mesh_enforcer(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     mb_add_octa(&compact mb, 0.0f, 0.95f, 0.0f, 0.52f, 0.62f, 0.52f, 1.00f, 0.92f, 0.18f);
     mb_add_box(&compact mb, 0.0f, 0.95f, 0.0f, 0.78f, 0.14f, 0.14f, 0.65f, 0.20f, 0.95f);
@@ -296,7 +296,7 @@ borrow(dev) mesh_upload.Result build_mesh_enforcer(borrow GpuDevice dev) {
 }
 
 /* Human: slender sky-blue / white rescue figurine */
-borrow(dev) mesh_upload.Result build_mesh_human(borrow GpuDevice dev) {
+borrow(dev) linear mesh_upload.Result build_mesh_human(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     mb_add_box(&compact mb, 0.0f, 0.65f, 0.0f, 0.24f, 0.65f, 0.18f, 0.35f, 0.78f, 1.00f);
     mb_add_box(&compact mb, 0.0f, 1.48f, 0.0f, 0.20f, 0.20f, 0.20f, 0.98f, 0.95f, 0.90f);
@@ -304,7 +304,7 @@ borrow(dev) mesh_upload.Result build_mesh_human(borrow GpuDevice dev) {
 }
 
 /* Bullet / Plasma Bolt: stretched bright prism */
-borrow(dev) mesh_upload.Result build_mesh_bullet(borrow GpuDevice dev) {
+borrow(dev) linear mesh_upload.Result build_mesh_bullet(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     mb_add_octa(&compact mb, 0.0f, 0.85f, 0.0f, 0.16f, 0.16f, 0.55f, 1.00f, 1.00f, 1.00f);
     return mesh_upload(dev, &compact mb);
@@ -325,7 +325,7 @@ compact struct GameMeshes {
     linear GpuMesh bullet;
 };
 
-void destroy_game_meshes(borrow GpuDevice dev, borrow(dev) GameMeshes m) {
+void destroy_game_meshes(borrow GpuDevice dev, borrow(dev) linear GameMeshes m) {
     gpu_destroy_mesh(dev, m.arena);
     gpu_destroy_mesh(dev, m.player);
     gpu_destroy_mesh(dev, m.grunt);

@@ -50,7 +50,7 @@ linear choice {
     Line { File<Read> file; []char text; };
     Eof  { File<Read> file; };
 }
-file_read_line(File<Read> f, []char buf) {
+file_read_line(linear File<Read> f, []char buf) {
     if (buf.len < 2) {
         return Eof { .file = f };
     }
@@ -70,7 +70,7 @@ linear choice {
     Ok    { File<Write> file; };
     Error { File<Write> file; };
 }
-file_write_span(File<Write> f, const []char data) {
+file_write_span(linear File<Write> f, const []char data) {
     if (data.len == 0) {
         return Ok { .file = f };
     }
@@ -82,7 +82,7 @@ file_write_span(File<Write> f, const []char data) {
 }
 
 /* Wildcard typestate destructor: closes File<Read> or File<Write> */
-void file_close(File<_> f) {
+void file_close(linear File<_> f) {
     fclose(f.fp);
     forget(f);
 }
