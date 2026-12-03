@@ -4,9 +4,11 @@ A reusable, zero-cost **SDL3 + SDL3 GPU API** linear-type wrapper written in **[
 
 ## Highlights
 - **Linear SDL3 Wrapper (`src/sdl3/`)**:
-  - 100% pure linear `SdlCtx`, `SdlWindow<Unclaimed, Claimed>`, `GpuDevice`, `GpuBuffer`, `GpuTexture`, `GpuPipeline`, `GpuShader`, and `SdlAudio` using CE's `borrow` parameters (zero `*Owner`/`*Ref`/`*View` aliasing anywhere, statically enforced LIFO teardown order)
-  - Pure consume-and-return `GpuCmdBuf` -> `GpuRenderPass` / `GpuCopyPass` -> `GpuCmdBuf`
-  - `GpuTransferBuf<Unmapped, Mapped>` returning bounds-checked `[]uint8_t` spans
+  - 100% pure linear `SdlCtx`, `SdlWindow<Unclaimed, Claimed>`, `GpuDevice`, `GpuBuffer`, `GpuTexture`, `GpuPipeline`, `GpuShader`, and `SdlAudio` using CE's `borrow` parameters and v0.2.13 `borrow(dev)` **dependent linear resources** (zero `*Owner`/`*Ref`/`*View` aliasing anywhere, statically enforced parent-child LIFO teardown order and owner-matched destructors)
+  - Pure consume-and-return `GpuCmdBuf` -> `GpuRenderPass` / `GpuCopyPass` -> `GpuCmdBuf` using `clone()` sacrifice and thin private raw-C descriptor shims
+  - `GpuTransferBuf<Unmapped, Mapped>` returning `borrow []uint8_t` spans tied to `GpuDevice`
+  - Opt-in `compact` structs with narrow `bool`/`uint8_t` flags and explicit `&compact` references (keeping GPU/HLSL ABI structs unadorned)
+  - Triple-buffered `MAILBOX` swapchain (with `VSYNC` fallback) and 200 FPS `SDL_DelayPrecise` pacing; `--gpu-debug`, `--invuln`, `--profile`, and `--smoke` CLI flags
   - Encapsulated `linear struct File<Read, Write>` with wildcard `file_close(File<_>)` in `src/io/file.ce`
 - **3D Robotron (`src/game/`)**:
   - 96×54 (3×3 sector) 3D arena with procedural flat-shaded 3D meshes (Player, Grunts, indestructible knockback Hulks, Electrodes, Spheroids, Enforcers, Humans, 3D burst particles)

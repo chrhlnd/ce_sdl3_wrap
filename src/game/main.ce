@@ -45,8 +45,8 @@ typedef struct OverlayUBO {
 
 /* Only the two linear resources that mutate/resize per frame need to be threaded */
 compact struct FrameState {
-    GpuTexture               depth;
-    GpuTransferBuf<Unmapped> overlay_tb;
+    linear GpuTexture               depth;
+    linear GpuTransferBuf<Unmapped> overlay_tb;
 };
 
 static void dispatch_world_sfx(borrow SdlAudio audio, WorldState *w) {
@@ -86,14 +86,14 @@ static void draw_mesh_3d(
  *   3. RenderPass: 3D World (pipe3d) -> 2D Minimap & HUD Overlay (pipe2d)
  *   4. Submit GpuCmdBuf
  * ========================================================================= */
-compact linear choice {
+borrow(dev) compact linear choice {
     Ok    { FrameState fs; };
     Error { FrameState fs; const char *msg; };
 }
 render_frame(
     borrow GpuDevice dev,
     borrow SdlWindow<Claimed> win,
-    FrameState fs,
+    borrow(dev) FrameState fs,
     borrow GpuPipeline pipe3d,
     borrow GpuPipeline pipe2d,
     borrow GpuBuffer overlay_vb,
@@ -127,7 +127,7 @@ render_frame(
 
     /* Recreate depth buffer cleanly if window resized */
     if (tex.w != gpu_texture_width(fs.depth) || tex.h != gpu_texture_height(fs.depth)) {
-        Ok(new_depth) = gpu_create_depth_texture(dev, tex.w, tex.h) else {
+        Ok(new_depth) = borrow(dev) gpu_create_depth_texture(dev, tex.w, tex.h) else {
             case Error(msg):
                 gpu_cancel_cmd_buf(cb);
                 return Error { .fs = fs, .msg = msg };
@@ -143,7 +143,7 @@ render_frame(
         (float)tex.w, (float)tex.h, elapsed_s
     );
     const []uint8_t overlay_bytes = minimap_vertex_bytes(overlay_verts);
-    Ok(cb, tb_back) = gpu_cmd_upload_dynamic(dev, cb, fs.overlay_tb, overlay_vb, overlay_bytes) else {
+    Ok(cb, tb_back) = borrow(dev) gpu_cmd_upload_dynamic(dev, cb, fs.overlay_tb, overlay_vb, overlay_bytes) else {
         case Error(cb, tb_e, msg):
             fs.overlay_tb = tb_e;
             gpu_cancel_cmd_buf(cb);
@@ -152,7 +152,7 @@ render_frame(
     fs.overlay_tb = tb_back;
 
     float wf = world->world_fade;
-    Ok(rp) = gpu_begin_render_pass_3d(cb, tex, fs.depth, 0.03f * wf, 0.04f * wf, 0.07f * wf, 1.0f) else {
+    Ok(rp) = borrow(dev) gpu_begin_render_pass_3d(cb, tex, fs.depth, 0.03f * wf, 0.04f * wf, 0.07f * wf, 1.0f) else {
         case Error(cb, msg):
             gpu_cancel_cmd_buf(cb);
             return Error { .fs = fs, .msg = msg };
@@ -266,7 +266,7 @@ render_frame(
         gpu_rp_draw_primitives(rp, overlay_verts);
     }
 
-    cb = gpu_end_render_pass(rp);
+    cb = borrow(dev) gpu_end_render_pass(rp);
     Ok() = gpu_submit_cmd_buf(cb) else {
         case Error(msg): return Error { .fs = fs, .msg = msg };
     };
@@ -276,7 +276,7 @@ render_frame(
 /* =========================================================================
  * Main Loop
  * ========================================================================= */
-compact linear choice {
+borrow(dev) compact linear choice {
     Done  { FrameState fs; int frames; };
     Error { FrameState fs; const char *msg; };
 }
@@ -284,12 +284,14 @@ run_app_loop(
     borrow GpuDevice dev,
     borrow SdlAudio audio,
     borrow SdlWindow<Claimed> win,
-    FrameState fs,
+    borrow(dev) FrameState fs,
     borrow GpuPipeline pipe3d,
     borrow GpuPipeline pipe2d,
     borrow GpuBuffer overlay_vb,
     borrow GameMeshes meshes,
-    int smoke_mode
+    int smoke_mode,
+    bool invuln_mode,
+    bool profile_mode
 ) {
     SdlInputState input;
     memset(&compact input, 0, sizeof(SdlInputState));
@@ -298,6 +300,7 @@ run_app_loop(
 
     WorldState world;
     world_init(&compact world, 0x2084CAFEu);
+    world.invuln = invuln_mode;
     CameraState cam = camera_init(world.player_pos);
 
     HighScoreBoard board;
@@ -306,6 +309,12 @@ run_app_loop(
     settings_load(&compact settings);
 
     int app_mode = APP_ATTRACT;
+    if (profile_mode) {
+        world.player_pos = vec3_make(0.0f, 0.0f, 25.0f);
+        cam = camera_init(world.player_pos);
+        cam.mode = 0;
+        app_mode = APP_PLAYING;
+    }
     int paused = 0;
     int show_help = 0;
     float vol_toast_timer = 0.0f;
@@ -318,14 +327,21 @@ run_app_loop(
 
     uint64_t start_ns = sdl_ticks_ns();
     uint64_t prev_ns = start_ns;
+    uint64_t last_post_delay_ns = start_ns;
+    uint64_t last_delay_ns = 0;
     float title_timer = 0.0f;
+    char last_title_buf[160];
+    last_title_buf[0] = '\0';
     int frames = 0;
 
     while (!input.quit) {
+        uint64_t t_pre_poll = sdl_ticks_ns();
         sdl_input_begin_frame(&compact input);
         sdl_poll_input(&compact input);
 
         uint64_t now_ns = sdl_ticks_ns();
+        uint64_t poll_ns = now_ns - t_pre_poll;
+        uint64_t gap_ns = t_pre_poll - last_post_delay_ns;
         float dt = (float)(now_ns - prev_ns) / 1000000000.0f;
         if (dt > 0.05f) dt = 0.05f;
         prev_ns = now_ns;
@@ -362,6 +378,7 @@ run_app_loop(
             /* Start real game on Space, Enter, or Left Click (unless Help is open) */
             if (!show_help && (input.key_space || input.key_enter || input.mouse_clicked)) {
                 world_init(&compact world, (uint32_t)(now_ns & 0xFFFFFFFFu));
+                world.invuln = invuln_mode;
                 cam = camera_init(world.player_pos);
                 cam.mode = settings.view_mode;
                 sdl_set_relative_mouse(win, cam.mode == 1);
@@ -469,6 +486,8 @@ run_app_loop(
             if (!paused && !show_help) {
                 if (input.restart) {
                     world_init(&compact world, (uint32_t)(now_ns & 0xFFFFFFFFu));
+                    world.invuln = invuln_mode;
+                world.invuln = invuln_mode;
                     cam = camera_init(world.player_pos);
                     cam.mode = settings.view_mode;
                     sdl_set_relative_mouse(win, cam.mode == 1);
@@ -493,8 +512,8 @@ run_app_loop(
                 }
 
                 /* Compute XZ movement vector (Left Shift halves walk speed) */
-                float move_f = (float)(input.key_w - input.key_s);
-                float move_r = (float)(input.key_d - input.key_a);
+                float move_f = profile_mode ? 1.0f : (float)(input.key_w - input.key_s);
+                float move_r = profile_mode ? 0.0f : (float)(input.key_d - input.key_a);
                 Vec3 move_dir = vec3_make(0.0f, 0.0f, 0.0f);
                 if (move_f != 0.0f || move_r != 0.0f) {
                     if (cam.mode == 1) {
@@ -593,24 +612,55 @@ run_app_loop(
                          "Robotron 3D | Wave %d | Score: %d | Lives: %d | Targets: %d | Vol: %d%% | F1 Help",
                          world.wave, world.score, world.lives, world.remaining_targets, settings.volume);
             }
-            sdl_set_window_title(win, title_buf);
+            if (strcmp(title_buf, last_title_buf) != 0) {
+                sdl_set_window_title(win, title_buf);
+                snprintf(last_title_buf, sizeof(last_title_buf), "%s", title_buf);
+            }
         }
 
-        render_frame.Result fr = render_frame(
+        uint64_t t_pre_render = sdl_ticks_ns();
+        linear render_frame.Result fr = borrow(dev) render_frame(
             dev, win, fs, pipe3d, pipe2d, overlay_vb, meshes, &compact cam, &compact world,
             &compact board, app_mode, paused, show_help, settings.volume, vol_toast_timer,
             entry_name, entry_len, picker_idx, pending_score, elapsed_s
         );
+        uint64_t t_post_render = sdl_ticks_ns();
         switch (fr) {
             case Error(fs2, msg):
                 return Error { .fs = fs2, .msg = msg };
             case Ok(fs2):
-                fs = fs2;
+                fs = borrow(dev) fs2;
                 break;
         }
 
+        if (profile_mode && frames > 2) {
+            float dt_ms = dt * 1000.0f;
+            float poll_ms = (float)poll_ns / 1000000.0f;
+            float dly_ms = (float)last_delay_ns / 1000000.0f;
+            float gap_ms = (float)gap_ns / 1000000.0f;
+            float upd_ms = (float)(t_pre_render - now_ns) / 1000000.0f;
+            float rnd_ms = (float)(t_post_render - t_pre_render) / 1000000.0f;
+            if (dt_ms > 8.0f || (frames % 80) == 0) {
+                printf("[Profile] f=%3d dt=%6.2fms (prev_dly=%5.2f gap=%4.2f poll=%5.2f upd=%4.2f rnd=%5.2f)\n",
+                       frames, dt_ms, dly_ms, gap_ms, poll_ms, upd_ms, rnd_ms);
+            }
+        }
+
+        /* Cap uncapped MAILBOX mode at 200 FPS (5.0 ms/frame); no-op under VSync */
+        uint64_t t_pre_delay = sdl_ticks_ns();
+        uint64_t frame_ns = t_post_render - now_ns;
+        uint64_t min_frame_ns = 5000000ULL;
+        if (!smoke_mode && frame_ns < min_frame_ns) {
+            sdl_delay_precise_ns(min_frame_ns - frame_ns);
+        }
+        last_post_delay_ns = sdl_ticks_ns();
+        last_delay_ns = last_post_delay_ns - t_pre_delay;
+
         frames = frames + 1;
         if (smoke_mode && frames >= 5) {
+            break;
+        }
+        if (profile_mode && frames >= 500) {
             break;
         }
     }
@@ -620,9 +670,19 @@ run_app_loop(
 
 boundary int main(int argc, char **argv) {
     int smoke_mode = 0;
+    bool gpu_debug = false;
+    bool invuln_mode = false;
+    bool profile_mode = false;
     for (int i = 1; i < argc; i = i + 1) {
         if (strcmp(argv[i], "--smoke") == 0) {
             smoke_mode = 1;
+        } else if (strcmp(argv[i], "--gpu-debug") == 0) {
+            gpu_debug = true;
+        } else if (strcmp(argv[i], "--invuln") == 0) {
+            invuln_mode = true;
+        } else if (strcmp(argv[i], "--profile") == 0) {
+            profile_mode = true;
+            invuln_mode = true;
         }
     }
 
@@ -636,7 +696,7 @@ boundary int main(int argc, char **argv) {
     };
     defer sdl_destroy_window(win);
 
-    Ok(dev) = gpu_create_device(true) else {
+    Ok(dev) = gpu_create_device(gpu_debug) else {
         case Error(msg): printf("SDL_CreateGPUDevice failed: %s\n", msg); return 1;
     };
     defer gpu_destroy_device(dev);
@@ -651,42 +711,42 @@ boundary int main(int argc, char **argv) {
 
     const []uint8_t vs3 = span_from(g_mesh3d_vs_dxil, (size_t)g_mesh3d_vs_dxil_len);
     const []uint8_t fs3 = span_from(g_mesh3d_fs_dxil, (size_t)g_mesh3d_fs_dxil_len);
-    Ok(pipe3d) = gpu_create_pipeline_3d(dev, swap_fmt, vs3, fs3) else {
+    Ok(pipe3d) = borrow(dev) gpu_create_pipeline_3d(dev, swap_fmt, vs3, fs3) else {
         case Error(msg): printf("gpu_create_pipeline_3d failed: %s\n", msg); return 1;
     };
     defer gpu_release_pipeline(dev, pipe3d);
 
     const []uint8_t vs2 = span_from(g_overlay2d_vs_dxil, (size_t)g_overlay2d_vs_dxil_len);
     const []uint8_t fs2 = span_from(g_overlay2d_fs_dxil, (size_t)g_overlay2d_fs_dxil_len);
-    Ok(pipe2d) = gpu_create_pipeline_2d(dev, swap_fmt, vs2, fs2) else {
+    Ok(pipe2d) = borrow(dev) gpu_create_pipeline_2d(dev, swap_fmt, vs2, fs2) else {
         case Error(msg): printf("gpu_create_pipeline_2d failed: %s\n", msg); return 1;
     };
     defer gpu_release_pipeline(dev, pipe2d);
 
     uint32_t ov_bytes = minimap_max_vertex_bytes();
-    Ok(ov_vb) = gpu_create_vertex_buffer(dev, ov_bytes) else {
+    Ok(ov_vb) = borrow(dev) gpu_create_vertex_buffer(dev, ov_bytes) else {
         case Error(msg): printf("overlay VB failed: %s\n", msg); return 1;
     };
     defer gpu_release_buffer(dev, ov_vb);
 
-    Ok(ov_tb) = gpu_create_upload_transfer_buf(dev, ov_bytes) else {
+    Ok(ov_tb) = borrow(dev) gpu_create_upload_transfer_buf(dev, ov_bytes) else {
         case Error(msg): printf("overlay TB failed: %s\n", msg); return 1;
     };
     defer gpu_release_transfer_buf(dev, ov_tb);
 
-    Ok(meshes) = build_all_game_meshes(dev, world_arena_half_w(), world_arena_half_h()) else {
+    Ok(meshes) = borrow(dev) build_all_game_meshes(dev, world_arena_half_w(), world_arena_half_h()) else {
         case Error(msg): printf("build_all_game_meshes failed: %s\n", msg); return 1;
     };
     defer destroy_game_meshes(dev, meshes);
 
-    Ok(depth) = gpu_create_depth_texture(dev, 1280, 720) else {
+    Ok(depth) = borrow(dev) gpu_create_depth_texture(dev, 1280, 720) else {
         case Error(msg): printf("gpu_create_depth_texture failed: %s\n", msg); return 1;
     };
     defer gpu_release_texture(dev, depth);
 
     /* Audio (optional — falls back to silent linear SdlAudio if no playback device) */
-    SdlAudio audio = sdl_audio_create_silent();
-    sdl_audio_create.Result ar = sdl_audio_create();
+    linear SdlAudio audio = sdl_audio_create_silent();
+    linear sdl_audio_create.Result ar = sdl_audio_create();
     switch (ar) {
         case Error(msg):
             printf("[Audio] Silent fallback: %s\n", msg);
@@ -698,24 +758,24 @@ boundary int main(int argc, char **argv) {
     }
     defer sdl_audio_destroy(audio);
 
-    FrameState fs = FrameState {
+    linear FrameState fs = borrow(dev) FrameState {
         .depth = depth,
         .overlay_tb = ov_tb
     };
 
-    run_app_loop.Result lr = run_app_loop(
-        dev, audio, win, fs, pipe3d, pipe2d, ov_vb, meshes, smoke_mode
+    linear run_app_loop.Result lr = borrow(dev) run_app_loop(
+        dev, audio, win, fs, pipe3d, pipe2d, ov_vb, meshes, smoke_mode, invuln_mode, profile_mode
     );
     switch (lr) {
         case Error(fs_end, msg):
             printf("Render error: %s\n", msg);
-            depth = fs_end.depth;
-            ov_tb = fs_end.overlay_tb;
+            depth = borrow(dev) fs_end.depth;
+            ov_tb = borrow(dev) fs_end.overlay_tb;
             return 1;
         case Done(fs_end, frames):
             printf("[Phase 4] Rendered %d frame(s) (3D + 2D Minimap) cleanly.\n", frames);
-            depth = fs_end.depth;
-            ov_tb = fs_end.overlay_tb;
+            depth = borrow(dev) fs_end.depth;
+            ov_tb = borrow(dev) fs_end.overlay_tb;
             return 0;
     }
 }

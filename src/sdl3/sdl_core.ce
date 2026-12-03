@@ -9,6 +9,7 @@ extern void SDL_Quit(void);
 extern const char *SDL_GetError(void);
 extern bool SDL_PollEvent(SDL_Event *event);
 extern void SDL_Delay(uint32_t ms);
+extern void SDL_DelayPrecise(uint64_t ns);
 extern uint64_t SDL_GetTicksNS(void);
 
 /* =========================================================================
@@ -43,6 +44,10 @@ uint64_t sdl_ticks_ns(void) {
 
 void sdl_delay_ms(uint32_t ms) {
     SDL_Delay(ms);
+}
+
+void sdl_delay_precise_ns(uint64_t ns) {
+    SDL_DelayPrecise(ns);
 }
 
 compact struct SdlInputState {

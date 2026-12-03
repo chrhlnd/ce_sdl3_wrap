@@ -99,6 +99,7 @@ compact struct WorldState {
     float    state_timer;
     int      lives;
     bool     game_over;
+    bool     invuln;
     int      score;
     int      next_extra_life;
     int      wave;
@@ -382,7 +383,7 @@ static void spawn_reform_shards(WorldState *w, Vec3 center, float duration) {
 }
 
 static void trigger_player_hit(WorldState *w) {
-    if (w->player_state != PLAYER_ALIVE || w->invuln_timer > 0.0f || w->wave_grace > 0.0f || w->game_over) {
+    if (w->invuln || w->player_state != PLAYER_ALIVE || w->invuln_timer > 0.0f || w->wave_grace > 0.0f || w->game_over) {
         return;
     }
     w->lives = w->lives - 1;

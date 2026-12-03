@@ -33,7 +33,7 @@ boundary void settings_save(const GameSettings *s) {
     settings_build_paths(dir_path, sizeof(dir_path), file_path, sizeof(file_path));
     _mkdir(dir_path);
 
-    file_open_write.Result fr = file_open_write(file_path);
+    linear file_open_write.Result fr = file_open_write(file_path);
     switch (fr) {
         case Error:
             printf("[Settings] Warning: could not write %s\n", file_path);
@@ -47,7 +47,7 @@ boundary void settings_save(const GameSettings *s) {
                              s->view_mode ? 1 : 0, vol);
             if (n > 0) {
                 const []char sp = span_from(buf, (size_t)n);
-                file_write_span.Result wr = file_write_span(f, sp);
+                linear file_write_span.Result wr = file_write_span(f, sp);
                 switch (wr) {
                     case Ok(f2):    f = f2; break;
                     case Error(f2): f = f2; break;
@@ -67,7 +67,7 @@ boundary void settings_load(GameSettings *s) {
     char file_path[512];
     settings_build_paths(dir_path, sizeof(dir_path), file_path, sizeof(file_path));
 
-    file_open_read.Result fr = file_open_read(file_path);
+    linear file_open_read.Result fr = file_open_read(file_path);
     switch (fr) {
         case Error:
             settings_save(s);
@@ -76,7 +76,7 @@ boundary void settings_load(GameSettings *s) {
             int done = 0;
             while (!done) {
                 char line_buf[128];
-                file_read_line.Result lr = file_read_line(f, span_array(line_buf));
+                linear file_read_line.Result lr = file_read_line(f, span_array(line_buf));
                 switch (lr) {
                     case Eof(f2):
                         f = f2;

@@ -23,12 +23,12 @@ compact struct MeshBuilder {
 
 /* Contagiously linear GPU mesh (ZERO Owner/View split — drawn via `borrow GpuMesh`!) */
 compact struct GpuMesh {
-    GpuBuffer vb;
-    GpuBuffer ib;
-    uint32_t  index_count;
+    linear GpuBuffer vb;
+    linear GpuBuffer ib;
+    uint32_t         index_count;
 };
 
-void gpu_destroy_mesh(borrow GpuDevice dev, GpuMesh m) {
+void gpu_destroy_mesh(borrow GpuDevice dev, borrow(dev) GpuMesh m) {
     gpu_release_buffer(dev, m.vb);
     gpu_release_buffer(dev, m.ib);
 }
@@ -115,8 +115,8 @@ static void mb_add_octa(MeshBuilder *mb, float cx, float cy, float cz, float rx,
     mb_add_tri(mb, pz, nx, bot, r, g, b, 1.0f);
 }
 
-/* Upload built mesh data to GPU vertex + index buffers (Pure Linear + `borrow`!) */
-linear choice {
+/* Upload built mesh data to GPU vertex + index buffers (Dependent `borrow(dev)`!) */
+borrow(dev) linear choice {
     Ok    { GpuMesh mesh; };
     Error { const char *msg; };
 }
@@ -124,12 +124,12 @@ mesh_upload(borrow GpuDevice dev, const MeshBuilder *mb) {
     uint32_t vb_size = mb->vcount * (uint32_t)sizeof(Vertex3D);
     uint32_t ib_size = mb->icount * (uint32_t)sizeof(uint16_t);
 
-    Ok(vb) = gpu_create_vertex_buffer(dev, vb_size) else {
+    Ok(vb) = borrow(dev) gpu_create_vertex_buffer(dev, vb_size) else {
         case Error(msg): return Error { .msg = msg };
     };
     defer(dvb) gpu_release_buffer(dev, vb);
 
-    Ok(ib) = gpu_create_index_buffer(dev, ib_size) else {
+    Ok(ib) = borrow(dev) gpu_create_index_buffer(dev, ib_size) else {
         case Error(msg): return Error { .msg = msg };
     };
     defer(dib) gpu_release_buffer(dev, ib);
@@ -169,7 +169,7 @@ static MeshBuilder mb_reset(void) {
 }
 
 /* 96 x 54 arena (3x3 sectors of 32 x 18), centered at origin */
-mesh_upload.Result build_mesh_arena(borrow GpuDevice dev, float half_w, float half_h) {
+borrow(dev) mesh_upload.Result build_mesh_arena(borrow GpuDevice dev, float half_w, float half_h) {
     MeshBuilder mb = mb_reset();
 
     /* Dark slate floor */
@@ -229,7 +229,7 @@ mesh_upload.Result build_mesh_arena(borrow GpuDevice dev, float half_w, float ha
 }
 
 /* Player: cyan/white hero with glowing visor and twin side blaster pods */
-mesh_upload.Result build_mesh_player(borrow GpuDevice dev) {
+borrow(dev) mesh_upload.Result build_mesh_player(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     /* Lower boots / base */
     mb_add_box(&compact mb, -0.22f, 0.25f, 0.0f, 0.16f, 0.25f, 0.20f, 0.15f, 0.55f, 0.80f);
@@ -246,7 +246,7 @@ mesh_upload.Result build_mesh_player(borrow GpuDevice dev) {
 }
 
 /* Grunt: angular crimson chaser with dark steel shoulders and bright red core */
-mesh_upload.Result build_mesh_grunt(borrow GpuDevice dev) {
+borrow(dev) mesh_upload.Result build_mesh_grunt(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     /* Chassis */
     mb_add_box(&compact mb, 0.0f, 0.55f, 0.0f, 0.36f, 0.55f, 0.32f, 0.85f, 0.16f, 0.20f);
@@ -258,7 +258,7 @@ mesh_upload.Result build_mesh_grunt(borrow GpuDevice dev) {
 }
 
 /* Hulk: tall, bulky indestructible green/bronze twin-pillar monolith */
-mesh_upload.Result build_mesh_hulk(borrow GpuDevice dev) {
+borrow(dev) mesh_upload.Result build_mesh_hulk(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     /* Heavy body */
     mb_add_box(&compact mb, 0.0f, 1.05f, 0.0f, 0.72f, 1.05f, 0.58f, 0.18f, 0.78f, 0.28f);
@@ -271,7 +271,7 @@ mesh_upload.Result build_mesh_hulk(borrow GpuDevice dev) {
 }
 
 /* Electrode: tall amber/orange double-pyramid crystal spire */
-mesh_upload.Result build_mesh_electrode(borrow GpuDevice dev) {
+borrow(dev) mesh_upload.Result build_mesh_electrode(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     mb_add_box(&compact mb, 0.0f, 0.18f, 0.0f, 0.42f, 0.18f, 0.42f, 0.55f, 0.28f, 0.10f);
     mb_add_octa(&compact mb, 0.0f, 1.15f, 0.0f, 0.42f, 0.98f, 0.42f, 1.00f, 0.58f, 0.10f);
@@ -279,7 +279,7 @@ mesh_upload.Result build_mesh_electrode(borrow GpuDevice dev) {
 }
 
 /* Spheroid: floating magenta octahedron with violet cross-ring */
-mesh_upload.Result build_mesh_spheroid(borrow GpuDevice dev) {
+borrow(dev) mesh_upload.Result build_mesh_spheroid(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     mb_add_octa(&compact mb, 0.0f, 1.10f, 0.0f, 0.68f, 0.68f, 0.68f, 0.95f, 0.18f, 0.85f);
     mb_add_box(&compact mb, 0.0f, 1.10f, 0.0f, 0.92f, 0.10f, 0.20f, 0.55f, 0.15f, 0.95f);
@@ -288,7 +288,7 @@ mesh_upload.Result build_mesh_spheroid(borrow GpuDevice dev) {
 }
 
 /* Enforcer: spiky electric-yellow / purple diamond drone */
-mesh_upload.Result build_mesh_enforcer(borrow GpuDevice dev) {
+borrow(dev) mesh_upload.Result build_mesh_enforcer(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     mb_add_octa(&compact mb, 0.0f, 0.95f, 0.0f, 0.52f, 0.62f, 0.52f, 1.00f, 0.92f, 0.18f);
     mb_add_box(&compact mb, 0.0f, 0.95f, 0.0f, 0.78f, 0.14f, 0.14f, 0.65f, 0.20f, 0.95f);
@@ -296,7 +296,7 @@ mesh_upload.Result build_mesh_enforcer(borrow GpuDevice dev) {
 }
 
 /* Human: slender sky-blue / white rescue figurine */
-mesh_upload.Result build_mesh_human(borrow GpuDevice dev) {
+borrow(dev) mesh_upload.Result build_mesh_human(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     mb_add_box(&compact mb, 0.0f, 0.65f, 0.0f, 0.24f, 0.65f, 0.18f, 0.35f, 0.78f, 1.00f);
     mb_add_box(&compact mb, 0.0f, 1.48f, 0.0f, 0.20f, 0.20f, 0.20f, 0.98f, 0.95f, 0.90f);
@@ -304,7 +304,7 @@ mesh_upload.Result build_mesh_human(borrow GpuDevice dev) {
 }
 
 /* Bullet / Plasma Bolt: stretched bright prism */
-mesh_upload.Result build_mesh_bullet(borrow GpuDevice dev) {
+borrow(dev) mesh_upload.Result build_mesh_bullet(borrow GpuDevice dev) {
     MeshBuilder mb = mb_reset();
     mb_add_octa(&compact mb, 0.0f, 0.85f, 0.0f, 0.16f, 0.16f, 0.55f, 1.00f, 1.00f, 1.00f);
     return mesh_upload(dev, &compact mb);
@@ -314,18 +314,18 @@ mesh_upload.Result build_mesh_bullet(borrow GpuDevice dev) {
  * Composite Linear Bundle for All Game Meshes (ZERO Owner/View Split!)
  * ========================================================================= */
 compact struct GameMeshes {
-    GpuMesh arena;
-    GpuMesh player;
-    GpuMesh grunt;
-    GpuMesh hulk;
-    GpuMesh electrode;
-    GpuMesh spheroid;
-    GpuMesh enforcer;
-    GpuMesh human;
-    GpuMesh bullet;
+    linear GpuMesh arena;
+    linear GpuMesh player;
+    linear GpuMesh grunt;
+    linear GpuMesh hulk;
+    linear GpuMesh electrode;
+    linear GpuMesh spheroid;
+    linear GpuMesh enforcer;
+    linear GpuMesh human;
+    linear GpuMesh bullet;
 };
 
-void destroy_game_meshes(borrow GpuDevice dev, GameMeshes m) {
+void destroy_game_meshes(borrow GpuDevice dev, borrow(dev) GameMeshes m) {
     gpu_destroy_mesh(dev, m.arena);
     gpu_destroy_mesh(dev, m.player);
     gpu_destroy_mesh(dev, m.grunt);
@@ -337,37 +337,37 @@ void destroy_game_meshes(borrow GpuDevice dev, GameMeshes m) {
     gpu_destroy_mesh(dev, m.bullet);
 }
 
-/* Transactional multi-asset loader using `borrow GpuDevice` + LIFO defer(dN)/cancel(dN) */
-linear choice {
+/* Transactional multi-asset loader using `borrow(dev)` + LIFO defer(dN)/cancel(dN) */
+borrow(dev) linear choice {
     Ok    { GameMeshes meshes; };
     Error { const char *msg; };
 }
 build_all_game_meshes(borrow GpuDevice dev, float half_w, float half_h) {
-    Ok(m0) = build_mesh_arena(dev, half_w, half_h) else { case Error(msg): return Error { .msg = msg }; };
+    Ok(m0) = borrow(dev) build_mesh_arena(dev, half_w, half_h) else { case Error(msg): return Error { .msg = msg }; };
     defer(d0) gpu_destroy_mesh(dev, m0);
 
-    Ok(m1) = build_mesh_player(dev)    else { case Error(msg): return Error { .msg = msg }; };
+    Ok(m1) = borrow(dev) build_mesh_player(dev)    else { case Error(msg): return Error { .msg = msg }; };
     defer(d1) gpu_destroy_mesh(dev, m1);
 
-    Ok(m2) = build_mesh_grunt(dev)     else { case Error(msg): return Error { .msg = msg }; };
+    Ok(m2) = borrow(dev) build_mesh_grunt(dev)     else { case Error(msg): return Error { .msg = msg }; };
     defer(d2) gpu_destroy_mesh(dev, m2);
 
-    Ok(m3) = build_mesh_hulk(dev)      else { case Error(msg): return Error { .msg = msg }; };
+    Ok(m3) = borrow(dev) build_mesh_hulk(dev)      else { case Error(msg): return Error { .msg = msg }; };
     defer(d3) gpu_destroy_mesh(dev, m3);
 
-    Ok(m4) = build_mesh_electrode(dev) else { case Error(msg): return Error { .msg = msg }; };
+    Ok(m4) = borrow(dev) build_mesh_electrode(dev) else { case Error(msg): return Error { .msg = msg }; };
     defer(d4) gpu_destroy_mesh(dev, m4);
 
-    Ok(m5) = build_mesh_spheroid(dev)  else { case Error(msg): return Error { .msg = msg }; };
+    Ok(m5) = borrow(dev) build_mesh_spheroid(dev)  else { case Error(msg): return Error { .msg = msg }; };
     defer(d5) gpu_destroy_mesh(dev, m5);
 
-    Ok(m6) = build_mesh_enforcer(dev)  else { case Error(msg): return Error { .msg = msg }; };
+    Ok(m6) = borrow(dev) build_mesh_enforcer(dev)  else { case Error(msg): return Error { .msg = msg }; };
     defer(d6) gpu_destroy_mesh(dev, m6);
 
-    Ok(m7) = build_mesh_human(dev)     else { case Error(msg): return Error { .msg = msg }; };
+    Ok(m7) = borrow(dev) build_mesh_human(dev)     else { case Error(msg): return Error { .msg = msg }; };
     defer(d7) gpu_destroy_mesh(dev, m7);
 
-    Ok(m8) = build_mesh_bullet(dev)    else { case Error(msg): return Error { .msg = msg }; };
+    Ok(m8) = borrow(dev) build_mesh_bullet(dev)    else { case Error(msg): return Error { .msg = msg }; };
 
     cancel(d7); cancel(d6); cancel(d5); cancel(d4);
     cancel(d3); cancel(d2); cancel(d1); cancel(d0);
