@@ -46,6 +46,16 @@ static void mb_alloc_destroy(linear Allocator a) {
     forget(a);
 }
 
+static void mb_reserve(borrow Allocator alloc, MeshBuilder *mb, size_t min_verts, size_t min_indices) {
+    if (mb->oom) {
+        return;
+    }
+    if (!list_reserve(alloc, &mb->verts, min_verts) ||
+        !list_reserve(alloc, &mb->indices, min_indices)) {
+        mb->oom = true;
+    }
+}
+
 static void mb_release(borrow Allocator alloc, MeshBuilder *mb) {
     list_release(alloc, mb->verts);
     list_release(alloc, mb->indices);
@@ -202,6 +212,7 @@ mesh_upload(borrow GpuDevice dev, const MeshBuilder *mb) {
 borrow(dev) linear mesh_upload.Result build_mesh_arena(borrow Allocator alloc, borrow GpuDevice dev, float half_w, float half_h) {
     MeshBuilder mb = { 0 };
     defer mb_release(alloc, &mb);
+    mb_reserve(alloc, &mb, 510, 510);
 
     /* Dark slate floor */
     Vec3 f0 = vec3_make(-half_w, 0.0f,  half_h);
@@ -263,6 +274,7 @@ borrow(dev) linear mesh_upload.Result build_mesh_arena(borrow Allocator alloc, b
 borrow(dev) linear mesh_upload.Result build_mesh_player(borrow Allocator alloc, borrow GpuDevice dev) {
     MeshBuilder mb = { 0 };
     defer mb_release(alloc, &mb);
+    mb_reserve(alloc, &mb, 252, 252);
     /* Lower boots / base */
     mb_add_box(alloc, &mb, -0.22f, 0.25f, 0.0f, 0.16f, 0.25f, 0.20f, 0.15f, 0.55f, 0.80f);
     mb_add_box(alloc, &mb,  0.22f, 0.25f, 0.0f, 0.16f, 0.25f, 0.20f, 0.15f, 0.55f, 0.80f);
@@ -281,6 +293,7 @@ borrow(dev) linear mesh_upload.Result build_mesh_player(borrow Allocator alloc, 
 borrow(dev) linear mesh_upload.Result build_mesh_grunt(borrow Allocator alloc, borrow GpuDevice dev) {
     MeshBuilder mb = { 0 };
     defer mb_release(alloc, &mb);
+    mb_reserve(alloc, &mb, 96, 96);
     /* Chassis */
     mb_add_box(alloc, &mb, 0.0f, 0.55f, 0.0f, 0.36f, 0.55f, 0.32f, 0.85f, 0.16f, 0.20f);
     /* Broad shoulders */
@@ -294,6 +307,7 @@ borrow(dev) linear mesh_upload.Result build_mesh_grunt(borrow Allocator alloc, b
 borrow(dev) linear mesh_upload.Result build_mesh_hulk(borrow Allocator alloc, borrow GpuDevice dev) {
     MeshBuilder mb = { 0 };
     defer mb_release(alloc, &mb);
+    mb_reserve(alloc, &mb, 144, 144);
     /* Heavy body */
     mb_add_box(alloc, &mb, 0.0f, 1.05f, 0.0f, 0.72f, 1.05f, 0.58f, 0.18f, 0.78f, 0.28f);
     /* Twin armored shoulder pillars */
@@ -308,6 +322,7 @@ borrow(dev) linear mesh_upload.Result build_mesh_hulk(borrow Allocator alloc, bo
 borrow(dev) linear mesh_upload.Result build_mesh_electrode(borrow Allocator alloc, borrow GpuDevice dev) {
     MeshBuilder mb = { 0 };
     defer mb_release(alloc, &mb);
+    mb_reserve(alloc, &mb, 60, 60);
     mb_add_box(alloc, &mb, 0.0f, 0.18f, 0.0f, 0.42f, 0.18f, 0.42f, 0.55f, 0.28f, 0.10f);
     mb_add_octa(alloc, &mb, 0.0f, 1.15f, 0.0f, 0.42f, 0.98f, 0.42f, 1.00f, 0.58f, 0.10f);
     return mesh_upload(dev, &mb);
@@ -317,6 +332,7 @@ borrow(dev) linear mesh_upload.Result build_mesh_electrode(borrow Allocator allo
 borrow(dev) linear mesh_upload.Result build_mesh_spheroid(borrow Allocator alloc, borrow GpuDevice dev) {
     MeshBuilder mb = { 0 };
     defer mb_release(alloc, &mb);
+    mb_reserve(alloc, &mb, 96, 96);
     mb_add_octa(alloc, &mb, 0.0f, 1.10f, 0.0f, 0.68f, 0.68f, 0.68f, 0.95f, 0.18f, 0.85f);
     mb_add_box(alloc, &mb, 0.0f, 1.10f, 0.0f, 0.92f, 0.10f, 0.20f, 0.55f, 0.15f, 0.95f);
     mb_add_box(alloc, &mb, 0.0f, 1.10f, 0.0f, 0.20f, 0.10f, 0.92f, 0.55f, 0.15f, 0.95f);
@@ -327,6 +343,7 @@ borrow(dev) linear mesh_upload.Result build_mesh_spheroid(borrow Allocator alloc
 borrow(dev) linear mesh_upload.Result build_mesh_enforcer(borrow Allocator alloc, borrow GpuDevice dev) {
     MeshBuilder mb = { 0 };
     defer mb_release(alloc, &mb);
+    mb_reserve(alloc, &mb, 60, 60);
     mb_add_octa(alloc, &mb, 0.0f, 0.95f, 0.0f, 0.52f, 0.62f, 0.52f, 1.00f, 0.92f, 0.18f);
     mb_add_box(alloc, &mb, 0.0f, 0.95f, 0.0f, 0.78f, 0.14f, 0.14f, 0.65f, 0.20f, 0.95f);
     return mesh_upload(dev, &mb);
@@ -336,6 +353,7 @@ borrow(dev) linear mesh_upload.Result build_mesh_enforcer(borrow Allocator alloc
 borrow(dev) linear mesh_upload.Result build_mesh_human(borrow Allocator alloc, borrow GpuDevice dev) {
     MeshBuilder mb = { 0 };
     defer mb_release(alloc, &mb);
+    mb_reserve(alloc, &mb, 72, 72);
     mb_add_box(alloc, &mb, 0.0f, 0.65f, 0.0f, 0.24f, 0.65f, 0.18f, 0.35f, 0.78f, 1.00f);
     mb_add_box(alloc, &mb, 0.0f, 1.48f, 0.0f, 0.20f, 0.20f, 0.20f, 0.98f, 0.95f, 0.90f);
     return mesh_upload(dev, &mb);
@@ -345,6 +363,7 @@ borrow(dev) linear mesh_upload.Result build_mesh_human(borrow Allocator alloc, b
 borrow(dev) linear mesh_upload.Result build_mesh_bullet(borrow Allocator alloc, borrow GpuDevice dev) {
     MeshBuilder mb = { 0 };
     defer mb_release(alloc, &mb);
+    mb_reserve(alloc, &mb, 24, 24);
     mb_add_octa(alloc, &mb, 0.0f, 0.85f, 0.0f, 0.16f, 0.16f, 0.55f, 1.00f, 1.00f, 1.00f);
     return mesh_upload(dev, &mb);
 }
